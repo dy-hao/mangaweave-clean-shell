@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "site": {
+    "name": "18manga",
+    "domain": "18manga.top",
+    "displayMode": "collection",
+    "indexUrl": "https://18manga.top/index.php?page={page:1}",
+    "latestUrl": "https://18manga.top/index.php?page={page:1}",
+    "headers": {
+      "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
+      "accept-language": "zh-CN,zh;q=0.9",
+      "referer": "https://18manga.top/"
+    },
+    "flags": ["userAgentMobile"],
+    "indexRule": {
+      "item": {"selector": ".post.grid"},
+      "idCode": {"selector": "h3 a", "function": "attr", "param": "href", "regex": "id=([^&]+)"},
+      "title": {"selector": "h3 a", "function": "text"},
+      "cover": {"selector": "img.thumb", "function": "attr", "param": "src,data-src"},
+      "url": {"selector": "h3 a", "function": "attr", "param": "href"},
+      "category": {"selector": ".cat", "function": "text"},
+      "published": {"selector": ".time", "function": "text"}
+    },
+    "detailRule": {
+      "title": {"selector": "#content-id h3", "function": "text"},
+      "cover": {"selector": "#content-id img", "function": "attr", "param": "src,data-src"},
+      "category": {"selector": "#content-id a.a1", "function": "text"},
+      "published": {"selector": "#td-data", "function": "text", "regex": "发布时间[:：]\\s*(.+)"},
+      "chapterRule": {
+        "item": {"selector": "#content-id h3"},
+        "title": {"selector": "#content-id h3", "function": "text"},
+        "url": {"selector": "this", "function": "pageUrl"}
+      }
+    },
+    "galleryRule": {
+      "item": {"selector": "#content-id img"},
+      "image": {"selector": "this", "function": "attr", "param": "src,data-src"},
+      "imageSequence": {
+        "total": {"selector": "td:contains(图片总数)", "function": "text", "regex": "图片总数[:：]\\s*(\\d+)"},
+        "regex": "/1\\.webp$",
+        "replacement": "/{page:1}.webp"
+      }
+    },
+    "ext": {
+      "id": "m18",
+      "version": 1,
+      "note": "18manga：详情页只展示首图 1.webp 和「图片总数」，规则用 pageUrl 把作品页当作唯一章节，再由 imageSequence 按 1..N.webp 展开整组；篇数可达 200+，直接生成地址，不逐页渲染。"
+    }
+  }
+}

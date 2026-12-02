@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- 仅调试包：用于按不同尺寸/遮罩真实渲染自适应图标，导出验收截图 -->
+        <activity
+            android:name=".debug.IconPreviewActivity"
+            android:exported="true"
+            android:label="图标预览"
+            android:theme="@style/Theme.MangaWeave" />
+    </application>
+</manifest>

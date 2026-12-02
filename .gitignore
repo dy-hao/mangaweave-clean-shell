@@ -1,0 +1,26 @@
+# Gradle / Kotlin / Android build outputs
+.gradle/
+.kotlin/
+build/
+local.properties
+
+# Android packaging & native intermediate artifacts
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local debug evidence (adb/uiautomator UI dumps, page-cache dumps)
+probe/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.log
+*.hprof

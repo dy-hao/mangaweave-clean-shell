@@ -1,0 +1,204 @@
+{
+  "schemaVersion": 1,
+  "site": {
+    "name": "动漫屋",
+    "domain": "m.dm5.com",
+    "displayMode": "collection",
+    "indexUrl": "https://m.dm5.com/manhua-list-s2-p{page:1}/",
+    "latestUrl": "https://m.dm5.com/manhua-new/",
+    "searchUrl": "https://m.dm5.com/search?title={keyword:}&page={page:1}",
+    "searchRule": {
+      "item": {
+        "selector": "ul.book-list > li"
+      },
+      "title": {
+        "selector": ".book-list-info-title",
+        "function": "text"
+      },
+      "cover": {
+        "selector": ".book-list-cover-img",
+        "function": "attr",
+        "param": "src"
+      },
+      "url": {
+        "selector": ".book-list-info > a",
+        "function": "attr",
+        "param": "href"
+      }
+    },
+    "headers": {
+      "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
+      "accept-language": "zh-CN,zh;q=0.9"
+    },
+    "indexRule": {
+      "item": {
+        "selector": "ul.manga-list-2 > li"
+      },
+      "title": {
+        "selector": ".manga-list-2-title a",
+        "function": "text"
+      },
+      "cover": {
+        "selector": ".manga-list-2-cover-img",
+        "function": "attr",
+        "param": "src"
+      },
+      "url": {
+        "selector": ".manga-list-2-title a",
+        "function": "attr",
+        "param": "href"
+      }
+    },
+    "detailRule": {
+      "title": {
+        "selector": ".detail-main-info-title",
+        "function": "text"
+      },
+      "cover": {
+        "selector": ".detail-main-cover img",
+        "function": "attr",
+        "param": "src"
+      },
+      "author": {
+        "selector": ".detail-main-info-author a",
+        "function": "text"
+      },
+      "category": {
+        "selector": ".detail-main-info-class a",
+        "function": "text"
+      },
+      "description": {
+        "selector": ".detail-desc",
+        "function": "text"
+      },
+      "chapterRule": {
+        "item": {
+          "selector": "ul.detail-list-select > li"
+        },
+        "title": {
+          "selector": "a.chapteritem",
+          "function": "text"
+        },
+        "url": {
+          "selector": "a.chapteritem",
+          "function": "attr",
+          "param": "href"
+        }
+      }
+    },
+    "galleryRule": {
+      "item": {
+        "selector": "#cp_img img"
+      },
+      "image": {
+        "selector": "this",
+        "function": "attr",
+        "param": "src"
+      },
+      "chapterPageUrl": "https://m.dm5.com/{chapterSlug}-p{page:2}/",
+      "totalPages": {
+        "selector": ".view-fix-top-bar-title",
+        "function": "text",
+        "regex": "/(\\d+)\\s*$",
+        "replacement": "$1"
+      }
+    },
+    "flags": [
+      "jsNeededGallery"
+    ],
+    "ext": {
+      "imageHeaders": {
+        "referer": "https://m.dm5.com/",
+        "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"
+      }
+    },
+    "category": {
+      "items": [
+        {
+          "title": "日韩",
+          "url": "https://m.dm5.com/manhua-list-area36-s2-p{page:1}/"
+        },
+        {
+          "title": "大陆",
+          "url": "https://m.dm5.com/manhua-list-area37-s2-p{page:1}/"
+        },
+        {
+          "title": "港台",
+          "url": "https://m.dm5.com/manhua-list-area35-s2-p{page:1}/"
+        },
+        {
+          "title": "欧美",
+          "url": "https://m.dm5.com/manhua-list-area52-s2-p{page:1}/"
+        },
+        {
+          "title": "热血",
+          "url": "https://m.dm5.com/manhua-list-tag31-s2-p{page:1}/"
+        },
+        {
+          "title": "恋爱",
+          "url": "https://m.dm5.com/manhua-list-tag26-s2-p{page:1}/"
+        },
+        {
+          "title": "校园",
+          "url": "https://m.dm5.com/manhua-list-tag1-s2-p{page:1}/"
+        },
+        {
+          "title": "冒险",
+          "url": "https://m.dm5.com/manhua-list-tag2-s2-p{page:1}/"
+        },
+        {
+          "title": "后宫",
+          "url": "https://m.dm5.com/manhua-list-tag8-s2-p{page:1}/"
+        },
+        {
+          "title": "科幻",
+          "url": "https://m.dm5.com/manhua-list-tag25-s2-p{page:1}/"
+        },
+        {
+          "title": "战争",
+          "url": "https://m.dm5.com/manhua-list-tag12-s2-p{page:1}/"
+        },
+        {
+          "title": "悬疑",
+          "url": "https://m.dm5.com/manhua-list-tag17-s2-p{page:1}/"
+        },
+        {
+          "title": "推理",
+          "url": "https://m.dm5.com/manhua-list-tag33-s2-p{page:1}/"
+        },
+        {
+          "title": "搞笑",
+          "url": "https://m.dm5.com/manhua-list-tag37-s2-p{page:1}/"
+        },
+        {
+          "title": "奇幻",
+          "url": "https://m.dm5.com/manhua-list-tag14-s2-p{page:1}/"
+        },
+        {
+          "title": "魔法",
+          "url": "https://m.dm5.com/manhua-list-tag15-s2-p{page:1}/"
+        },
+        {
+          "title": "历史",
+          "url": "https://m.dm5.com/manhua-list-tag4-s2-p{page:1}/"
+        },
+        {
+          "title": "同人",
+          "url": "https://m.dm5.com/manhua-list-tag30-s2-p{page:1}/"
+        },
+        {
+          "title": "运动",
+          "url": "https://m.dm5.com/manhua-list-tag34-s2-p{page:1}/"
+        },
+        {
+          "title": "绅士",
+          "url": "https://m.dm5.com/manhua-list-tag36-s2-p{page:1}/"
+        },
+        {
+          "title": "机甲",
+          "url": "https://m.dm5.com/manhua-list-tag40-s2-p{page:1}/"
+        }
+      ]
+    }
+  }
+}

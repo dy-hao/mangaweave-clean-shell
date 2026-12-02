@@ -1,0 +1,197 @@
+{
+  "schemaVersion": 1,
+  "site": {
+    "name": "BiliManga",
+    "domain": "www.bilimanga.net",
+    "displayMode": "collection",
+    "indexUrl": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_0_0_0_{page:1}_0_0_0.html",
+    "latestUrl": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_0_0_0_{page:1}_0_0_0.html",
+    "detailUrl": "https://www.bilimanga.net/detail/{idCode:}.html",
+    "http1Only": true,
+    "flags": [
+      "jsNeededGallery"
+    ],
+    "headers": {
+      "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
+      "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+      "accept-language": "zh-CN,zh;q=0.9",
+      "upgrade-insecure-requests": "1",
+      "sec-fetch-dest": "document",
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-site": "none",
+      "sec-fetch-user": "?1",
+      "cookie": "night=0"
+    },
+    "indexRule": {
+      "item": {
+        "selector": "li.book-li"
+      },
+      "idCode": {
+        "selector": "a.book-layout",
+        "function": "attr",
+        "param": "href",
+        "regex": "/detail/(\\d+)\\.html",
+        "replacement": "$1"
+      },
+      "title": {
+        "selector": "h4.book-title",
+        "function": "text"
+      },
+      "cover": {
+        "selector": "img.lazyload",
+        "function": "attr",
+        "param": "data-src"
+      },
+      "author": {
+        "selector": "span.book-author",
+        "function": "text",
+        "regex": "^\\s*作者\\s*",
+        "replacement": ""
+      },
+      "category": {
+        "selector": "span.tag-small-group em",
+        "function": "text"
+      },
+      "url": {
+        "selector": "a.book-layout",
+        "function": "attr",
+        "param": "href"
+      }
+    },
+    "detailRule": {
+      "title": {
+        "selector": "h1.book-title",
+        "function": "text"
+      },
+      "cover": {
+        "selector": "img.book-cover",
+        "function": "attr",
+        "param": "src"
+      },
+      "author": {
+        "selector": ".authorname a",
+        "function": "text"
+      },
+      "category": {
+        "selector": "p.book-meta a.tag-small",
+        "function": "text"
+      },
+      "photoAlbumLink": {
+        "selector": "a#btnReadBook",
+        "function": "attr",
+        "param": "href"
+      },
+      "chapterRule": {
+        "item": {
+          "selector": "li.chapter-li"
+        },
+        "idCode": {
+          "selector": "a.chapter-li-a",
+          "function": "attr",
+          "param": "href",
+          "regex": "/(\\d+)\\.html",
+          "replacement": "$1"
+        },
+        "title": {
+          "selector": "span.chapter-index",
+          "function": "text"
+        },
+        "url": {
+          "selector": "a.chapter-li-a",
+          "function": "attr",
+          "param": "href"
+        }
+      }
+    },
+    "galleryRule": {
+      "item": {
+        "selector": "#acontentz img.imagecontent"
+      },
+      "image": {
+        "selector": "this",
+        "function": "attr",
+        "param": "data-src"
+      }
+    },
+    "ext": {
+      "imageHeaders": {
+        "accept-language": "zh-TW,zh;q=0.9",
+        "referer": "https://www.bilimanga.net/"
+      },
+      "note": "章节图片位于 w.motiezw.com；该 CDN 在 OkHttp HTTP/2 下会挂起，因此 http1Only=true（只作用于图片）。/read/ 路径的 nginx 会按 Accept 头拦截：必须使用完整 Chrome accept 串（含 image/apng 与 application/signed-exchange），否则 403。桌面搜索受验证码保护，规则内不启用搜索。",
+      "searchUnavailable": "站点搜索需要图形验证码，App 内无法完成，请改用其他源"
+    },
+    "category": {
+      "items": [
+        {
+          "title": "奇幻冒險",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_1_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "戰鬥熱血",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_2_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "懸疑驚悚",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_3_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "校園青春",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_4_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "愛情浪漫",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_5_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "職場都市",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_6_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "歷史文化",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_7_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "科幻未來",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_8_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "奇異幻想",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_9_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "治癒溫馨",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_10_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "末日生存",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_11_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "其他分類",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_12_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "日本",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_1_0_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "韓國",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_2_0_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "港台",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_3_0_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "歐美",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_4_0_0_0_{page:1}_0_0_0.html"
+        },
+        {
+          "title": "大陸",
+          "url": "https://www.bilimanga.net/filter/lastupdate_0_0_0_5_0_0_0_{page:1}_0_0_0.html"
+        }
+      ]
+    }
+  }
+}

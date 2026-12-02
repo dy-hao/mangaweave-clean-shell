@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 1,
+  "site": {
+    "category": {
+      "url": "https://m.baozimh.org/manga-genre/jp",
+      "rule": {
+        "item": {
+          "selector": "div.overflow-x-auto a"
+        },
+        "title": {
+          "function": "text",
+          "selector": "this"
+        },
+        "url": {
+          "function": "attr",
+          "param": "href",
+          "selector": "this"
+        }
+      },
+      "listUrl": "https://m.baozimh.org/{urlPath:*}/page/{page:1}"
+    },
+    "detailRule": {
+      "author": {
+        "function": "text",
+        "selector": "a[href^=/manga-author]"
+      },
+      "category": {
+        "function": "text",
+        "selector": "a[href^=/manga-genre]"
+      },
+      "cover": {
+        "function": "attr",
+        "param": "data-cover",
+        "selector": "#bookmarkData"
+      },
+      "description": {
+        "function": "attr",
+        "param": "content",
+        "regex": "^(?:第\\S+?话\\s*)?([\\s\\S]*)$",
+        "replacement": "$1",
+        "selector": "meta[name=description]"
+      },
+      "status": {
+        "function": "text",
+        "selector": "h1 span"
+      },
+      "tagRule": {
+        "item": {
+          "selector": "a[href^=/manga-tag]"
+        },
+        "title": {
+          "function": "text",
+          "selector": "this"
+        }
+      },
+      "title": {
+        "function": "text",
+        "regex": "^(.*?)\\s+(?:連載中|已完結|休載中|已下架)$|^(.+)$",
+        "replacement": "$1$2",
+        "selector": "h1"
+      }
+    },
+    "displayMode": "collection",
+    "domain": "m.baozimh.org",
+    "ext": {
+      "chapterApi": {
+        "chapterId": "$.id",
+        "chapterSlug": "$.attributes.slug",
+        "chapterUrl": "{origin}/manga/{slug}/{chapterSlug}?mid={id}&cid={cid}",
+        "desc": "$.data.desc",
+        "idAttr": "data-mid",
+        "idRegex": "(\\d+)",
+        "idSelector": "#bookmarkData",
+        "imageBase": "https://c-nd3-1.6wm.top",
+        "items": "$.data.chapters",
+        "pageApi": "https://v2.apikk.top/api/v2/chapter/getinfo?m={mid}&c={cid}",
+        "pageDecoder": "gmh",
+        "pageItems": "$.data.info.images.images",
+        "title": "$.attributes.title",
+        "url": "https://v2.apikk.top/api/v2/manga/get?mid={id}&mode=all"
+      },
+      "note": "章节列表与阅读图片由 v2.apikk.top 接口异步返回，静态 HTML 里没有。"
+    },
+    "galleryRule": {
+      "image": {
+        "function": "attr",
+        "param": "data-src,src",
+        "selector": "this"
+      },
+      "item": {
+        "selector": "img"
+      }
+    },
+    "headers": {
+      "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
+      "accept-language": "zh-CN,zh;q=0.9",
+      "referer": "https://m.baozimh.org/"
+    },
+    "indexRule": {
+      "cover": {
+        "function": "attr",
+        "param": "data-src,src",
+        "selector": "img.card"
+      },
+      "item": {
+        "selector": ".cardlist > div"
+      },
+      "title": {
+        "function": "text",
+        "selector": ".cardtitle"
+      },
+      "url": {
+        "function": "attr",
+        "param": "href",
+        "selector": "a"
+      }
+    },
+    "indexUrl": "https://m.baozimh.org/dayup/page/{page:1}",
+    "latestUrl": "https://m.baozimh.org/dayup/page/{page:1}",
+    "mirrors": [
+      "m.g-mh.org"
+    ],
+    "name": "G社漫画",
+    "searchRule": {
+      "cover": {
+        "function": "attr",
+        "param": "data-src,src",
+        "selector": "img"
+      },
+      "item": {
+        "selector": "a:has(.cardtitle)"
+      },
+      "title": {
+        "function": "text",
+        "selector": ".cardtitle"
+      },
+      "url": {
+        "function": "attr",
+        "param": "href",
+        "selector": "this"
+      }
+    },
+    "searchUrl": "https://m.baozimh.org/s/?q={keyword:}"
+  }
+}
