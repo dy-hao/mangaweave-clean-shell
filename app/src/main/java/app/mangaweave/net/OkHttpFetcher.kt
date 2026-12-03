@@ -42,6 +42,9 @@ class OkHttpFetcher(private val client: OkHttpClient) : HttpFetcher {
                 return@withContext executeOnce(request)
             } catch (t: java.io.InterruptedIOException) {
                 // 模拟器 / 弱网下 TLS 握手和首次读取经常超时，重试一次通常就能命中连接复用。
+                // 但读超时也可能是复用了被源站挂死的 keep-alive 连接：清掉空闲连接，
+                // 强制重试走新连接，否则第二次仍可能继续卡在同一个半开连接上。
+                client.connectionPool.evictAll()
                 lastError = t
             }
         }
@@ -185,10 +188,12 @@ class OkHttpFetcher(private val client: OkHttpClient) : HttpFetcher {
             OkHttpClient.Builder()
                 .cookieJar(cookieJar)
                 .dns(Ipv4FirstDns)
-                .connectTimeout(15, TimeUnit.SECONDS)
-                // 页面/接口响应通常 < 20s；短超时能尽快触发镜像回退，避免列表分页长时间转圈。
-                .readTimeout(35, TimeUnit.SECONDS)
-                .writeTimeout(35, TimeUnit.SECONDS)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                // 页面/接口响应通常 < 5s。实测 18manga 等站点偶发「连接建立后不回数据」，
+                // 35s 读超时会让列表白等半分钟再重试；收紧到 15s，让坏连接尽快被丢弃重试。
+                // readTimeout 按「单次 socket 读」计时，大图只要持续有数据就不会被误杀。
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .apply { if (http1Only) protocols(listOf(Protocol.HTTP_1_1)) }

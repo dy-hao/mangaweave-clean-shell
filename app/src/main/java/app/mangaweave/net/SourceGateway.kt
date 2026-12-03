@@ -1,6 +1,7 @@
 package app.mangaweave.net
 
 import android.content.Context
+import android.util.Log
 import app.mangaweave.data.ChapterPageCache
 import app.mangaweave.data.SourceInfo
 import app.mangaweave.data.SourceRepository
@@ -9,13 +10,43 @@ import app.mangaweave.rule.DetailItem
 import app.mangaweave.rule.FetchRequest
 import app.mangaweave.rule.GalleryPage
 import app.mangaweave.rule.GalleryPageStore
+import app.mangaweave.rule.ListItem
 import app.mangaweave.rule.ListPage
 import app.mangaweave.rule.ParsedRule
 import app.mangaweave.rule.RuleEngine
 import app.mangaweave.rule.RuleException
 import app.mangaweave.rule.SiteDef
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/** 源的线路实测结果：直连可用 / 仅系统代理可用 / 直连和代理都不通 / 未测。 */
+enum class SourceRoute(val key: String) {
+    DIRECT("direct"),
+    PROXY("proxy"),
+    UNREACHABLE("fail"),
+    UNKNOWN("unknown"),
+}
+
+/** 一次「搜索 → 详情 → 章节 → 图片地址」的端到端检测结果。 */
+data class SourceProbeReport(
+    val summary: String,
+    val searchNote: String,
+    val chapters: Int,
+    val images: Int,
+    val imageUrl: String?,
+)
 
 /**
  * 把数据库里的规则源包装成可调用的领域接口。
@@ -38,6 +69,28 @@ class SourceGateway(
      * Cookie 在渲染前后按 host 与所有源的 Cookie 仓双向同步（不同源域名基本不重叠）。
      */
     private val renderer by lazy { WebViewRenderer(context) { jarCache.values } }
+
+    /** 线路实测的轻量客户端：直连强制 NO_PROXY，代理走系统 ProxySelector。 */
+    private val directProbeClient by lazy {
+        OkHttpFetcher.newClient().newBuilder()
+            .proxy(java.net.Proxy.NO_PROXY)
+            .callTimeout(12, TimeUnit.SECONDS)
+            .build()
+    }
+    private val proxyProbeClient by lazy {
+        OkHttpFetcher.newClient().newBuilder()
+            .callTimeout(12, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /** 线路实测结果落盘（sourceId → "direct|proxy|fail@时间戳"），重启后仍按实测分组。 */
+    private val routePrefs = context.getSharedPreferences("source_routes", Context.MODE_PRIVATE)
+    private val _routes = MutableStateFlow(
+        routePrefs.all.entries.mapNotNull { entry ->
+            (entry.value as? String)?.substringBefore('@')?.let { entry.key to it }
+        }.toMap(),
+    )
+    val routes: StateFlow<Map<String, String>> = _routes.asStateFlow()
 
     /** 规则版本（规则 JSON 的短哈希）：规则一变，旧的页地址缓存自动失效。 */
     fun ruleVersion(sourceId: String): String = versionCache.getOrPut(sourceId) {
@@ -99,6 +152,101 @@ class SourceGateway(
     }
 
     fun siteOf(sourceId: String): SiteDef? = parsed(sourceId)?.site
+
+    /** 规则里声明该源需要代理才能访问（只作为没测过时的兜底提示，不再直接决定分组）。 */
+    fun requiresProxy(sourceId: String): Boolean =
+        parsed(sourceId)?.site?.ext?.requiresProxy == true
+
+    /** 最近一次实测线路；没测过返回 null。 */
+    fun measuredRoute(sourceId: String): String? = _routes.value[sourceId]
+
+    fun measuredRouteAt(sourceId: String): Long =
+        routePrefs.getString(sourceId, null)?.substringAfter('@', "")?.toLongOrNull() ?: 0L
+
+    /**
+     * 发现页分组口径：实测优先。
+     * 只有从未测过的源才回退到规则里的 requiresProxy，避免规则标记过期导致判错。
+     */
+    fun routeOf(sourceId: String): SourceRoute = when (measuredRoute(sourceId)) {
+        SourceRoute.DIRECT.key -> SourceRoute.DIRECT
+        SourceRoute.PROXY.key -> SourceRoute.PROXY
+        SourceRoute.UNREACHABLE.key -> SourceRoute.UNREACHABLE
+        else -> if (requiresProxy(sourceId)) SourceRoute.PROXY else SourceRoute.DIRECT
+    }
+
+    /**
+     * 实测一条源能不能直连：先不带代理请求首页，失败后再看系统是否配置了代理，
+     * 有代理才走代理复测。全程只发一次轻量 GET，不解析 DOM。
+     */
+    suspend fun probeRoute(sourceId: String, maxAgeMs: Long = ROUTE_TTL_MS): SourceRoute =
+        withContext(Dispatchers.IO) {
+            val measured = measuredRoute(sourceId)
+            if (measured != null && System.currentTimeMillis() - measuredRouteAt(sourceId) < maxAgeMs) {
+                return@withContext SourceRoute.entries.firstOrNull { it.key == measured } ?: SourceRoute.UNKNOWN
+            }
+            val site = parsed(sourceId)?.site
+            val url = concreteUrl(site?.indexUrl ?: site?.latestUrl, site?.domain)
+                ?: return@withContext SourceRoute.UNKNOWN
+            val headers = site?.headers.orEmpty()
+            val route = when {
+                ping(directProbeClient, url, headers) -> SourceRoute.DIRECT
+                hasSystemProxy(url) && ping(proxyProbeClient, url, headers) -> SourceRoute.PROXY
+                else -> SourceRoute.UNREACHABLE
+            }
+            saveRoute(sourceId, route)
+            Log.i(TAG_ROUTE, "[route] source=$sourceId url=$url proxy=${hasSystemProxy(url)} => ${route.key}")
+            route
+        }
+
+    /** 批量补测（最多 3 并发）；已有新鲜结果的源会直接跳过。 */
+    suspend fun probeStaleRoutes(sourceIds: List<String>) = coroutineScope {
+        val gate = Semaphore(3)
+        sourceIds.map { id ->
+            launch(Dispatchers.IO) { gate.withPermit { runCatching { probeRoute(id) } } }
+        }.joinAll()
+    }
+
+    private fun saveRoute(sourceId: String, route: SourceRoute) {
+        routePrefs.edit()
+            .putString(sourceId, "${route.key}@${System.currentTimeMillis()}")
+            .apply()
+        _routes.value = _routes.value + (sourceId to route.key)
+    }
+
+    /** 任何 HTTP 响应都说明线路可达；403/429 是站点拦截，不是网络不通。 */
+    private fun ping(client: OkHttpClient, url: String, headers: Map<String, String>): Boolean =
+        runCatching {
+            val builder = Request.Builder().url(url)
+            headers.forEach { (key, value) -> if (key.isNotBlank() && value.isNotBlank()) builder.header(key, value) }
+            if (headers.keys.none { it.equals("user-agent", true) }) builder.header("user-agent", DEFAULT_UA)
+            client.newCall(builder.build()).execute().use { true }
+        }.getOrDefault(false)
+
+    private fun hasSystemProxy(url: String): Boolean = runCatching {
+        java.net.ProxySelector.getDefault()?.select(java.net.URI(url))
+            ?.any { it.type() != java.net.Proxy.Type.DIRECT } == true
+    }.getOrDefault(false)
+
+    /** 把 {page:1}、{keyword:} 之类的模板占位符去掉，得到可真实请求的首页地址。 */
+    private fun concreteUrl(raw: String?, domain: String?): String? {
+        val base = raw?.takeIf { it.isNotBlank() }
+            ?: domain?.takeIf { it.isNotBlank() }?.let { "https://$it/" }
+            ?: return null
+        // 页码占位符要替换成默认页，而不是直接删掉：92mh 的 list_{page:1}/ 删掉后会变成
+        // 无效的 list_/，可能触发站点 WAF，反过来把正常的检测请求也带崩。
+        var cleaned = base
+            .replace(Regex("\\{page:([^:{},]+)(?::[^{}]*)?\\}"), "$1")
+            .replace(Regex("\\{pageFormat:([^{}]+)\\}"), "$1")
+        while (cleaned.contains(Regex("\\{[^{}]*\\}"))) {
+            cleaned = cleaned.replace(Regex("\\{[^{}]*\\}"), "")
+        }
+        cleaned = cleaned.replace("{", "").replace("}", "").trim()
+        return when {
+            cleaned.startsWith("http://") || cleaned.startsWith("https://") -> cleaned
+            cleaned.startsWith("//") -> "https:$cleaned"
+            else -> "https://$cleaned"
+        }
+    }
 
     /** 规则里的列表地址是否带 {page} 占位符；不带则说明该源不支持翻页，只能取首页。 */
     fun supportsPaging(sourceId: String): Boolean {
@@ -260,27 +408,99 @@ class SourceGateway(
             ?: "该源没有配置站内搜索"
 
     /**
-     * 用户主动检测：列表页能解析出条目、详情页能解析出章节才算「能用」。
-     * 只读校验，不落作品/章节表；成功与失败都会写入健康事件。
+     * 完整链路检测：列表 →（有搜索时）搜索 → 详情出章节 → 阅读页出图片地址。
+     * 只读校验，不落作品/章节表；图片能否真正解码由调用方用 ImageLoader 再验证。
      */
-    suspend fun probeSource(sourceId: String): String {
-        val page = guarded(sourceId) { it.list(1) }
-        val first = page.items.firstOrNull() ?: run {
+    suspend fun probeSource(sourceId: String): SourceProbeReport {
+        // 92mh 这类源偶发首次 403（Cookie 挑战/瞬时限流），稍等重试一次即可拿到正文。
+        val page = try {
+            guarded(sourceId) { it.list(1) }
+        } catch (t: RuleException) {
+            if (t.stage == "fetch" && t.message?.contains("403") == true) {
+                kotlinx.coroutines.delay(1500)
+                guarded(sourceId) { it.list(1) }
+            } else {
+                throw t
+            }
+        }
+        val listed = page.items
+        val first = listed.firstOrNull() ?: run {
             sources.recordEvent(sourceId, "fail", "列表解析为空")
             throw RuleException("list", null, "列表解析为空")
         }
-        val detail = guarded(sourceId) { it.detail(first.url) }
-        if (detail.chapters.isEmpty()) {
-            sources.recordEvent(sourceId, "fail", "章节解析为空")
-            throw RuleException("detail", null, "章节解析为空")
+        var searchHits: List<ListItem> = emptyList()
+        var searchNote = "规则未配置站内搜索"
+        if (supportsSearch(sourceId)) {
+            val keyword = probeKeyword(first.title)
+            if (keyword.isNotBlank()) {
+                val found = runCatching { guarded(sourceId) { it.search(keyword, 1) } }.getOrNull()
+                if (found != null && found.items.isNotEmpty()) {
+                    searchHits = found.items
+                    searchNote = "搜索「$keyword」命中 ${found.items.size} 条"
+                } else {
+                    searchNote = "搜索「$keyword」无结果"
+                }
+            }
         }
-        sources.recordEvent(sourceId, "ok", "检测通过")
-        return "条目与章节解析正常"
+        Log.i(TAG_E2E, "[probe] $sourceId 列表=${listed.size} $searchNote")
+
+        // 多候选：Kemono 等站点存在无附件的纯文字帖，第一个作品没图不代表源坏了。
+        // 列表作品优先，搜索命中作为补充，最多试 6 个。
+        val candidates = (listed.take(5) + searchHits.take(5)).distinctBy { it.url }.take(6)
+        var lastError: Throwable? = null
+        candidates.forEachIndexed { index, candidate ->
+            val detail = try {
+                quiet(sourceId) { it.detail(candidate.url) }
+            } catch (t: Throwable) {
+                lastError = t
+                return@forEachIndexed
+            }
+            val chapter = detail.chapters.firstOrNull() ?: return@forEachIndexed
+            val gallery = try {
+                quiet(sourceId) { it.gallery(chapter.url) }
+            } catch (t: Throwable) {
+                lastError = t
+                return@forEachIndexed
+            }
+            if (gallery.images.isEmpty()) {
+                Log.i(TAG_E2E, "[probe] $sourceId 候选#${index + 1} 0 图，换下一个")
+                return@forEachIndexed
+            }
+            sources.recordEvent(sourceId, "ok", "全链路检测通过")
+            Log.i(TAG_E2E, "[probe] $sourceId 章=${detail.chapters.size} 图=${gallery.images.size} 候选#${index + 1}")
+            return SourceProbeReport(
+                summary = "详情出 ${detail.chapters.size} 章 · 阅读页 ${gallery.images.size} 图（候选 ${index + 1}）",
+                searchNote = searchNote,
+                chapters = detail.chapters.size,
+                images = gallery.images.size,
+                imageUrl = gallery.images.first(),
+            )
+        }
+        val reason = lastError?.message ?: "连续 ${candidates.size} 个作品都没有解析到阅读图片"
+        sources.recordEvent(sourceId, "fail", reason)
+        val known = lastError as? RuleException
+        if (known != null) throw known
+        throw RuleException("gallery", null, reason)
+    }
+
+    /** 从列表第一条标题里取一个足够短、可命中的搜索词。 */
+    private fun probeKeyword(title: String): String {
+        val text = title.trim()
+        if (text.isEmpty()) return ""
+        val cjk = text.takeWhile { it.code in 0x4E00..0x9FFF }
+        if (cjk.length >= 2) return cjk.take(4)
+        return text.split(Regex("\\s+")).firstOrNull()?.take(16) ?: text.take(8)
     }
 
     fun clearCache(sourceId: String) = invalidate(sourceId)
 
     companion object {
+        private const val TAG_ROUTE = "MangaWeave/Route"
+        private const val TAG_E2E = "MW_E2E"
+
+        /** 实测结果的保鲜期：3 小时内切回发现页不再重复探测。 */
+        private const val ROUTE_TTL_MS = 3 * 3600_000L
+
         fun originOf(url: String): String? = runCatching {
             // 去掉 {page:1}、{keyword:} 等模板占位符，否则 URI 解析失败会返回 null。
             val cleaned = url.replace(Regex("\\{[^}]*\\}"), "")

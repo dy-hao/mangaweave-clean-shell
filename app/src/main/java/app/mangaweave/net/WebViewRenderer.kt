@@ -49,16 +49,21 @@ class WebViewRenderer(
         url: String,
         headers: Map<String, String>,
         scrollToEnd: Boolean,
-    ): RenderResult = renderInternal(url, headers, scrollToEnd, quick = false)
+        waitSelector: String?,
+    ): RenderResult = renderInternal(url, headers, scrollToEnd, quick = false, waitSelector = waitSelector)
 
-    override suspend fun renderGalleryPage(url: String, headers: Map<String, String>): RenderResult =
-        renderInternal(url, headers, scrollToEnd = false, quick = true)
+    override suspend fun renderGalleryPage(
+        url: String,
+        headers: Map<String, String>,
+        waitSelector: String?,
+    ): RenderResult = renderInternal(url, headers, scrollToEnd = false, quick = true, waitSelector = waitSelector)
 
     private suspend fun renderInternal(
         url: String,
         headers: Map<String, String>,
         scrollToEnd: Boolean,
         quick: Boolean,
+        waitSelector: String? = null,
     ): RenderResult =
         withContext(Dispatchers.Main) {
             val web = WebView(context)
@@ -90,20 +95,60 @@ class WebViewRenderer(
                 cookieManager.setAcceptCookie(true)
                 cookieManager.setAcceptThirdPartyCookies(web, true)
                 installCookies(url)
+                // 规则里显式声明的 Cookie（如 bilimanga 的 night=0）只存在于请求头里，
+                // WebView 的 loadUrl 不会带 Cookie 头；必须写进 CookieManager，
+                // 否则站点会返回缺少 ReadParams 的空壳页，懒加载脚本也就没有图片可注入。
+                headers.entries.firstOrNull { it.key.equals("cookie", true) }
+                    ?.value?.takeIf { it.isNotBlank() }
+                    ?.let { raw ->
+                        raw.split(';').map { it.trim() }
+                            .filter { it.contains('=') }
+                            .forEach { pair ->
+                                val withPath = if (pair.contains("path=", true)) pair else "$pair; Path=/"
+                                cookieManager.setCookie(url, withPath)
+                            }
+                    }
+                cookieManager.flush()
 
                 var navGeneration = 0
                 var finalUrl = url
+                // 主文档 HTTP/网络错误：WebView 会把 502/404 的错误页也渲染出来，
+                // 若不记录就会把错误页当成正文交给规则层（表现为「0 章」而不是可重试的失败）。
+                var mainFrameHttpCode = 0
+                var mainFrameNetError = 0
                 // 部分站点（漫画100）解码出 blob 图后立刻 revokeObjectURL，等页面加载完再取就失效了。
                 // 必须在页面脚本执行前挂钩，保存 createObjectURL 的 Blob 引用并拦截 revoke。
                 web.webViewClient = object : WebViewClient() {
                     override fun onPageStarted(view: WebView?, u: String?, favicon: android.graphics.Bitmap?) {
                         if (!u.isNullOrBlank()) finalUrl = u
                         navGeneration++
+                        mainFrameHttpCode = 0
+                        mainFrameNetError = 0
                         installBlobHook(view ?: return)
                     }
 
                     override fun onPageFinished(view: WebView?, u: String?) {
                         if (!u.isNullOrBlank()) finalUrl = u
+                    }
+
+                    override fun onReceivedHttpError(
+                        view: WebView?,
+                        request: android.webkit.WebResourceRequest?,
+                        errorResponse: android.webkit.WebResourceResponse?,
+                    ) {
+                        if (request?.isForMainFrame == true) {
+                            mainFrameHttpCode = errorResponse?.statusCode ?: 0
+                        }
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: android.webkit.WebResourceRequest?,
+                        error: android.webkit.WebResourceError?,
+                    ) {
+                        if (request?.isForMainFrame == true) {
+                            mainFrameNetError = error?.errorCode ?: -1
+                        }
                     }
                 }
 
@@ -114,9 +159,13 @@ class WebViewRenderer(
                 // 旧实现按「所有 <img>」判断完成，站点头像/logo 会让它误判成「已有图」而提前收工，
                 // 结果是空页面交给规则层 →「没有解析到图片」，手动重试（资源已缓存）才出图。
                 // 现在：只统计真实阅读图；首轮一张都没有就整页重载再等一轮。
-                val attempts = if (scrollToEnd) 2 else 1
+                // 详情/列表有目标选择器时允许重载一次：站点偶发返回错误页或首屏脚本没跑起来，
+                // 第二轮通常就能拿到完整 DOM；阅读页同样保留一次重载。
+                val attempts = if (scrollToEnd || (!quick && waitSelector != null)) 2 else 1
                 var result = ""
                 var challengeSeen = false
+                var lastHttpCode = 0
+                var lastNetError = 0
                 for (attempt in 0 until attempts) {
                     if (attempt > 0) {
                         web.loadUrl(url, extra)
@@ -127,21 +176,28 @@ class WebViewRenderer(
                     val deadlineMs = when {
                         scrollToEnd -> 45_000L
                         quick -> 25_000L
-                        else -> 35_000L
+                        // 有目标选择器时不需要等满 35s：内容出现即走，等不到也早点交给上层重试。
+                        !waitSelector.isNullOrBlank() -> 20_000L
+                        else -> 15_000L
                     }
                     val deadline = System.currentTimeMillis() + deadlineMs
                     // 阅读页轮询放宽到 200ms：8 页并发时每轮是 8 次 JS 往返，太密会拖慢主线程。
-                    val pollMs = if (quick) 200L else 150L
-                    // 阅读页至少 6 轮（约 1.2s）、连续 3 轮无新增即收工；普通页 3 秒 + 0.9 秒稳定。
-                    val minRounds = if (scrollToEnd) 40 else if (quick) 6 else 20
-                    val stableNeed = if (scrollToEnd) 30 else if (quick) 3 else 6
+                    // 普通页 120ms：目标节点一出现就能立即收工，不必再等固定 3 秒。
+                    val pollMs = if (quick) 200L else 120L
+                    val minRounds = if (scrollToEnd) 40 else if (quick) 6 else 4
+                    val stableNeed = if (scrollToEnd) 30 else if (quick) 3 else 4
                     var lastImages = -1
                     var stableRounds = 0
+                    var lastNodes = -1
+                    var nodeStable = 0
                     var round = 0
                     var injected = 0
                     var deadTip = ""
                     var lastNav = -1
                     var navStable = 0
+                    var selectorSupported = !waitSelector.isNullOrBlank()
+                    var selectorHits = 0
+                    var selectorReadyRounds = 0
                     while (System.currentTimeMillis() < deadline) {
                         delay(pollMs)
                         round++
@@ -175,6 +231,27 @@ class WebViewRenderer(
                         val challenging = eval(web, CHALLENGE_JS) == "1"
                         if (challenging) challengeSeen = true
                         val images = eval(web, READABLE_IMAGES_JS).toIntOrNull() ?: 0
+                        val nodes = eval(web, NODE_COUNT_JS).toIntOrNull() ?: 0
+                        if (nodes == lastNodes) nodeStable++ else { lastNodes = nodes; nodeStable = 0 }
+                        if (waitSelector != null && selectorSupported) {
+                            val hits = eval(web, selectorCountJs(waitSelector)).toIntOrNull() ?: -1
+                            if (hits < 0) {
+                                // 选择器不是标准 CSS（Jsoup 扩展）或页面尚未创建文档：退回通用判定。
+                                selectorSupported = false
+                            } else {
+                                selectorHits = hits
+                                if (hits > 0) selectorReadyRounds++ else selectorReadyRounds = 0
+                            }
+                        }
+                        // 主文档 4xx/5xx 且目标内容仍未出现：立即收工，交给重载/报错，不空等 20 秒。
+                        if (round >= 3 && navStable >= 2 && !challenging &&
+                            (mainFrameHttpCode >= 400 || mainFrameNetError != 0) &&
+                            selectorHits <= 0 && images == 0
+                        ) {
+                            lastHttpCode = mainFrameHttpCode
+                            lastNetError = mainFrameNetError
+                            break
+                        }
                         // 阅读页一张图都没有时：有的站点把真图放在 data-src / 视口外懒加载。
                         // 先补 src 再逐屏下滑，让它真正开始加载（否则会误报「没有解析到图片」）。
                         if (quick && images == 0 && round >= 4 && round % 4 == 0) {
@@ -185,17 +262,22 @@ class WebViewRenderer(
                         }
                         // 章节图往往分批注入：图片数连续多轮不变才认为渲染完成。
                         if (images == lastImages) stableRounds++ else { lastImages = images; stableRounds = 0 }
+                        val selectorSatisfied = !selectorSupported || selectorHits > 0
+                        // 目标节点出现并连续 3 轮稳定：主要提速路径（详情章节/列表条目）。
+                        if (selectorSatisfied && selectorHits > 0 && selectorReadyRounds >= 3 &&
+                            navStable >= 2 && nodeStable >= 3 && !challenging
+                        ) break
+                        // 通用判定：有图 + DOM 稳定；有目标选择器时必须先满足选择器，避免被封面图提前带走。
                         if (images > 0 && stableRounds >= stableNeed && round >= minRounds &&
-                            navStable >= 2 && !challenging
+                            navStable >= 2 && nodeStable >= 4 && selectorSatisfied && !challenging
                         ) break
                         // 一张有效图都没有：确认 DOM 已经展开再收工，避免把还没渲染的空白页交出去。
                         // 挑战页会一直等到截止时间，给 Cloudflare/JS 验证留出完成时间。
-                        // 不再每轮序列化整页 outerHTML（8 页并发时是主要的主线程开销）。
-                        // 普通页也等到约 15s：Kemono 这类 SPA 的首屏由接口返回后才注入，
-                        // 6s 时 DOM 里只有骨架，过早收工会误判成空列表。
+                        // 普通页也等到约 15s：Kemono 这类 SPA 的首屏由接口返回后才注入。
                         val noImageRounds = 100
-                        if (!challenging && !scrollToEnd && images == 0 && round >= noImageRounds) {
-                            val nodes = eval(web, NODE_COUNT_JS).toIntOrNull() ?: 0
+                        if (!challenging && !scrollToEnd && images == 0 && selectorHits <= 0 &&
+                            round >= noImageRounds
+                        ) {
                             if (nodes > 30 && navStable >= 2) break
                         }
                     }
@@ -218,8 +300,33 @@ class WebViewRenderer(
                         finalHtml = eval(web, "document.documentElement.outerHTML")
                     }
                     val usableImages = eval(web, READABLE_IMAGES_JS).toIntOrNull() ?: 0
-                    println("[render] attempt=${attempt + 1} images=$usableImages converted=$converted injected=$injected quick=$quick url=$url")
-                    if (usableImages == 0 && injected == 0) {
+                    val selectorFinal = if (waitSelector != null && selectorSupported) {
+                        eval(web, selectorCountJs(waitSelector)).toIntOrNull() ?: 0
+                    } else {
+                        0
+                    }
+                    lastHttpCode = mainFrameHttpCode.takeIf { it > 0 } ?: lastHttpCode
+                    lastNetError = mainFrameNetError.takeIf { it != 0 } ?: lastNetError
+                    println(
+                        "[render] attempt=${attempt + 1} images=$usableImages converted=$converted " +
+                            "injected=$injected selector=$selectorFinal http=$lastHttpCode " +
+                            "quick=$quick url=$url",
+                    )
+                    val errorMarker = errorPageMarker(finalHtml)
+                    val contentMissing = usableImages == 0 && injected == 0 &&
+                        (waitSelector.isNullOrBlank() || selectorFinal <= 0)
+                    if (contentMissing && (lastHttpCode >= 400 || lastNetError != 0 || errorMarker != null)) {
+                        // 不能把 502/404 错误页当成正文：首轮先重载，仍失败则明确报错，
+                        // 让详情页显示可重试的错误，而不是「0 话」的假成功。
+                        if (attempt < attempts - 1) continue
+                        val reason = when {
+                            lastNetError != 0 -> "网络错误 $lastNetError"
+                            lastHttpCode >= 400 -> "HTTP $lastHttpCode"
+                            else -> errorMarker.orEmpty()
+                        }
+                        throw IllegalStateException("源站返回错误页（$reason）：$url")
+                    }
+                    if (usableImages == 0 && injected == 0 && selectorFinal <= 0) {
                         // 动态图源失败时留证据：页面到底停在哪一步（钩子/解密/懒加载/CORS）。
                         println("[render] diag=${eval(web, DIAG_JS)}")
                         println("[render] params=${eval(web, PARAMS_JS)}")
@@ -417,12 +524,28 @@ class WebViewRenderer(
 
     private fun jsString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
+    /** 统计目标选择器命中的节点数；-1 表示选择器不是标准 CSS（交给通用判定）。 */
+    private fun selectorCountJs(selector: String): String =
+        "(function(){try{return document.querySelectorAll(${jsString(selector)}).length;}" +
+            "catch(e){return -1;}})()"
+
+    /** 明显的源站错误页特征；仅在「一张目标内容都没有」时才据此判失败。 */
+    private fun errorPageMarker(html: String): String? {
+        if (html.isBlank()) return "空页面"
+        val head = html.take(20_000).lowercase()
+        return ERROR_PAGE_MARKERS.firstOrNull { head.contains(it) }
+    }
+
     private suspend fun eval(web: WebView, js: String): String =
-        suspendCancellableCoroutine { cont ->
-            web.evaluateJavascript(js) { result ->
-                if (cont.isActive) cont.resume(unescape(result))
+        // WebView 在销毁/跳转过程中可能永远不回 evaluateJavascript 回调；
+        // 加单次超时避免整个渲染协程无限挂起（表现为详情页一直「同步中」）。
+        withTimeoutOrNull(5_000) {
+            suspendCancellableCoroutine { cont ->
+                web.evaluateJavascript(js) { result ->
+                    if (cont.isActive) cont.resume(unescape(result))
+                }
             }
-        }
+        } ?: ""
 
     /** evaluateJavascript 返回 JSON 字符串字面量，需要还原转义。 */
     private fun unescape(raw: String?): String {
@@ -433,6 +556,13 @@ class WebViewRenderer(
     private companion object {
         /** 单次 evaluateJavascript 回传的 base64 分片大小，避免超大字符串跨 JS 桥。 */
         const val CHUNK = 120_000
+
+        /** 主文档 4xx/5xx 错误页的常见文案（仅在没有任何目标内容时判失败）。 */
+        val ERROR_PAGE_MARKERS = listOf(
+            "502 bad gateway", "503 service unavailable", "504 gateway time-out",
+            "504 gateway timeout", "500 internal server error", "404 not found",
+            "访问出错", "页面不存在", "网站暂时无法访问",
+        )
 
         /**
          * 统计「真正的阅读图」：blob/file 本地图，或已解码且宽高都 ≥200 的图。
