@@ -61,7 +61,9 @@ $reader = "app/src/main/java/app/mangaweave/ui/screens/ReaderScreen.kt"
 $prefs = "app/src/main/java/app/mangaweave/data/PreferencesRepository.kt"
 $settings = "app/src/main/java/app/mangaweave/ui/screens/SettingsScreen.kt"
 $container = "app/src/main/java/app/mangaweave/AppContainer.kt"
+$app = "app/src/main/java/app/mangaweave/MangaWeaveApp.kt"
 $builtin = "app/src/main/java/app/mangaweave/data/BuiltinSources.kt"
+$feedsync = "app/src/main/java/app/mangaweave/data/FeedSync.kt"
 $manifest = "app/src/main/assets/builtin_sources/manifest.json"
 
 Write-Host ""
@@ -107,7 +109,7 @@ Assert-Contains $settings "volumeKeyPaging" "settings screen reads the toggle"
 Assert-Contains $settings "setVolumeKeyPaging" "settings screen writes the toggle"
 
 Write-Host ""
-Write-Host "[4/4] Builtin rule sync" -ForegroundColor Cyan
+Write-Host "[4/4] Rule sync (builtin + remote feed)" -ForegroundColor Cyan
 Assert-FileExists $builtin "BuiltinSources.kt exists"
 Assert-Contains $builtin "class BuiltinSources" "builtin source catalog exists"
 Assert-Contains $builtin "class BuiltinSourceSeeder" "builtin seeder exists"
@@ -119,6 +121,18 @@ Assert-Contains $builtin "fun normalizeDomain\(" "domain normalization exists"
 Assert-Contains $container "BuiltinSourceSeeder" "seeder is created in container"
 Assert-Contains $container "builtinSeeder\.seed\(\)" "seeder runs at startup"
 Assert-FileExists $manifest "builtin manifest exists"
+Assert-FileExists $feedsync "FeedSync.kt exists"
+Assert-Contains $feedsync "class FeedSyncManager" "remote feed sync manager exists"
+Assert-Contains $feedsync "data class FeedSyncResult" "feed sync result model exists"
+Assert-Contains $feedsync "fun syncIfDue\(" "feed sync scheduling entry point exists"
+Assert-Contains $container "val feedSync" "feed sync manager is created in container"
+Assert-Contains $container "FeedSyncManager\(" "container wires the feed sync manager"
+Assert-Contains $app "feedSync\.syncIfDue\(\)" "remote feed sync runs at startup"
+Assert-Contains $app "AUTO_SYNC_INTERVAL_MS" "remote feed sync has a periodic schedule"
+Assert-Contains $prefs "val autoSyncEnabled" "auto-sync preference exists"
+Assert-Contains $prefs "val feedUrl" "feed URL preference exists"
+Assert-Contains $prefs "fun recordSyncResult" "sync result recording exists"
+Assert-Contains $settings "setAutoSyncEnabled" "settings screen exposes auto-sync toggle"
 
 $manifestPath = Join-Path $root $manifest
 if (Test-Path $manifestPath) {
