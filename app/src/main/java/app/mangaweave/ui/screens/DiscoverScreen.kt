@@ -1,5 +1,8 @@
 package app.mangaweave.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.alpha
@@ -43,18 +47,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.util.Log
 import app.mangaweave.MangaWeaveApp
 import app.mangaweave.data.SourceInfo
 import app.mangaweave.data.SourceUsage
+import app.mangaweave.net.ImageResult
+import app.mangaweave.net.SourceRoute
 import app.mangaweave.rule.ListItem
 import app.mangaweave.ui.components.AppSearchField
 import app.mangaweave.ui.components.CoverImage
@@ -72,8 +81,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 private data class SearchHit(val source: SourceInfo, val item: ListItem)
+
+/** 搜索结果分组方式：按源，或按作品在源内的分类。 */
+private enum class SearchGroupMode { SOURCE, CATEGORY }
+
+private data class SearchGroup(val key: String, val title: String, val hits: List<SearchHit>)
 
 /** 本次搜索范围内不具备站内搜索的源；必须显式展示，不能让用户以为漏搜了。 */
 private data class SearchSkip(val source: SourceInfo, val reason: String)
@@ -164,6 +179,93 @@ fun DiscoverScreen(
     var sourceCards by remember { mutableStateOf(cachedSourceCards) }
     var sourceTick by remember { mutableIntStateOf(0) }
     var checkingSources by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var probingAll by remember { mutableStateOf(false) }
+    var probeDone by remember { mutableIntStateOf(0) }
+    var probeTotal by remember { mutableIntStateOf(0) }
+    var groupMode by remember { mutableStateOf(SearchGroupMode.SOURCE) }
+
+    // 源分组不是常驻顶栏：内容往下滑（看到更后面的条目）时收起，往上滑时展开。
+    var filterExpanded by remember { mutableStateOf(true) }
+    val listState = rememberLazyListState()
+    val filterTogglePx = with(LocalDensity.current) { 24.dp.roundToPx() }
+    LaunchedEffect(listState, filterTogglePx) {
+        var lastKey = 0
+        var accumulated = 0
+        snapshotFlow {
+            listState.firstVisibleItemIndex * 100_000 + listState.firstVisibleItemScrollOffset
+        }.collect { key ->
+            if (listState.firstVisibleItemScrollOffset == 0 && listState.firstVisibleItemIndex == 0) {
+                // 回到顶部自动展开，避免在顶部还找不到源分组。
+                filterExpanded = true
+                accumulated = 0
+            } else {
+                accumulated += key - lastKey
+                if (accumulated > filterTogglePx) {
+                    filterExpanded = false
+                    accumulated = 0
+                } else if (accumulated < -filterTogglePx) {
+                    filterExpanded = true
+                    accumulated = 0
+                }
+            }
+            lastKey = key
+        }
+    }
+
+    // 结果分组与各源条数都由已返回的 hits 本地推导：切换「按源 / 按分类」
+    // 或按源筛选时不再发请求，也不会丢关键词。
+    val hitCounts = remember(hits) {
+        hits.groupingBy { it.source.id }.eachCount()
+    }
+    val visibleHits = remember(hits, selectedSource) {
+        if (selectedSource == null) hits else hits.filter { it.source.id == selectedSource }
+    }
+    // 线路分组只保留两档：直连可用 → 直连；直连不通（含代理实测可用、代理/直连都不通）
+    // → 需要代理。两条路都不通的源归入「需要代理」，因为本机未配代理时它们本来就走不了直连。
+    // 只有从没测过的源才回退到规则里的 requiresProxy。
+    val routes by app.container.gateway.routes.collectAsStateWithLifecycle()
+    val proxyAccent = MaterialTheme.colorScheme.tertiary
+    val directAccent = MaterialTheme.colorScheme.onSurfaceVariant
+    val routeGroups = remember(sources, routes, proxyAccent, directAccent) {
+        val grouped = sources.groupBy { app.container.gateway.routeOf(it.id) }
+        listOf(
+            SourceFilterGroup(
+                "直连",
+                grouped[SourceRoute.DIRECT].orEmpty(),
+                directAccent,
+            ),
+            SourceFilterGroup(
+                "需要代理",
+                grouped[SourceRoute.PROXY].orEmpty() + grouped[SourceRoute.UNREACHABLE].orEmpty(),
+                proxyAccent,
+            ),
+        )
+    }
+    // 进入发现页后台补测线路：结果进 StateFlow，分组随实测自动纠正。
+    LaunchedEffect(sources) {
+        if (sources.isNotEmpty()) app.container.gateway.probeStaleRoutes(sources.map { it.id })
+    }
+    // 搜索前源胶囊同样要生效：直接筛选下方「我的源」列表，而不是只改高亮。
+    val visibleSourceCards = remember(sourceCards, selectedSource) {
+        if (selectedSource == null) sourceCards else sourceCards.filter { it.source.id == selectedSource }
+    }
+    val searchGroups = remember(visibleHits, groupMode) {
+        when (groupMode) {
+            SearchGroupMode.SOURCE -> visibleHits
+                .groupBy { it.source.id }
+                .map { (id, groupHits) ->
+                    SearchGroup(id, groupHits.first().source.name, groupHits)
+                }
+                .sortedByDescending { it.hits.size }
+
+            SearchGroupMode.CATEGORY -> visibleHits
+                .groupBy { it.item.category.trim().ifBlank { "未分类" } }
+                .map { (category, groupHits) ->
+                    SearchGroup("cat:$category", category, groupHits)
+                }
+                .sortedByDescending { it.hits.size }
+        }
+    }
 
     // 卡片信息（使用时间/同步时间/可搜索）统一在 IO 聚合；用量一次查全表，
     // 切回本页时沿用上一份快照，只有源/检测状态变化才重新计算。
@@ -178,15 +280,70 @@ fun DiscoverScreen(
         cachedSourceCards = cards
     }
 
+    /** 搜索 → 详情出章节 → 阅读页出图，并用真实图片加载器验证首图能解码。 */
+    suspend fun probeOne(source: SourceInfo): String {
+        // dm5 这类一话几十页、每页都要 WebView 的源，完整链路可能需要 1 分钟以上。
+        val report = withTimeout(150_000) { app.container.gateway.probeSource(source.id) }
+        val imageText = if (report.imageUrl == null) {
+            "无图"
+        } else {
+            when (val result = withTimeoutOrNull(30_000) {
+                app.container.imageLoader.loadResult(report.imageUrl, source.id)
+            }) {
+                null -> "首图超时"
+                is ImageResult.Success -> "首图 ${result.bitmap.width}×${result.bitmap.height}"
+                is ImageResult.Failure -> "首图失败：${result.reason}"
+            }
+        }
+        val message = "${report.searchNote} · ${report.summary} · $imageText"
+        Log.i(
+            "MW_E2E",
+            "source=${source.id} name=${source.name} OK $message url=${report.imageUrl}",
+        )
+        return message
+    }
+
     fun checkSource(source: SourceInfo) {
-        if (source.id in checkingSources) return
+        if (source.id in checkingSources || probingAll) return
         checkingSources = checkingSources + source.id
         scope.launch {
-            runCatching { app.container.gateway.probeSource(source.id) }
-                .onSuccess { onToast("${source.name}：条目与章节解析正常") }
-                .onFailure { onToast("${source.name} 检测失败：${it.message ?: "未知错误"}") }
+            runCatching { probeOne(source) }
+                .onSuccess { onToast("${source.name}：$it") }
+                .onFailure {
+                    Log.w("MW_E2E", "source=${source.id} name=${source.name} FAIL ${it.message}")
+                    onToast("${source.name} 检测失败：${it.message ?: "未知错误"}")
+                }
             checkingSources = checkingSources - source.id
             sourceTick++
+        }
+    }
+
+    /** 一键跑完整链路；逐源串行，避免同时打满多个站点。 */
+    fun checkAllSources() {
+        if (probingAll || checkingSources.isNotEmpty()) return
+        val targets = sources.filter { it.enabled }
+        if (targets.isEmpty()) {
+            onToast("没有可检测的源")
+            return
+        }
+        scope.launch {
+            probingAll = true
+            probeTotal = targets.size
+            probeDone = 0
+            var ok = 0
+            var fail = 0
+            targets.forEach { source ->
+                runCatching { probeOne(source) }
+                    .onSuccess { ok++ }
+                    .onFailure {
+                        fail++
+                        Log.w("MW_E2E", "source=${source.id} name=${source.name} FAIL ${it.message}")
+                    }
+                probeDone++
+                sourceTick++
+            }
+            probingAll = false
+            onToast("全部检测完成：通过 $ok / 失败 $fail")
         }
     }
 
@@ -206,7 +363,9 @@ fun DiscoverScreen(
             searched = true
             hits = emptyList()
             failures = emptyList()
-            val targets = sources.filter { it.enabled && (selectedSource == null || it.id == selectedSource) }
+            // 源胶囊只做结果本地筛选，不限制本次请求范围：否则先点某个源再搜，
+            // 其他源的结果永远不会返回，「全部源」也就无法恢复。
+            val targets = sources.filter { it.enabled }
             // 先按规则能力分组：没有 searchUrl 的源不参与请求，但在结果页单独列出原因，
             // 避免和「源坏了」混在一起，也避免用户以为聚合搜索漏掉了它。
             val searchable = targets.filter { app.container.gateway.supportsSearch(it.id) }
@@ -312,35 +471,71 @@ fun DiscoverScreen(
         }
 
         if (sources.isNotEmpty()) {
-            LazyRow(
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            AnimatedVisibility(
+                visible = filterExpanded,
+                enter = expandVertically(),
+                exit = shrinkVertically(),
             ) {
-                item {
+                Column(Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 12.dp, top = 2.dp),
+                ) {
+                    Text(
+                        "源筛选",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (probingAll) {
+                        Spacer(Modifier.width(8.dp))
+                        CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "检测 $probeDone/$probeTotal",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    // 「全部源」只是清除筛选，不属于线路分组，避免出现第三种标签。
                     FilterChip(
                         selected = selectedSource == null,
                         onClick = { selectedSource = null },
-                        label = { Text("全部源") },
+                        label = {
+                            Text(
+                                if (searched) "全部源 · ${hits.size}" else "全部源",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
+                        },
                         shape = RoundedCornerShape(999.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
                             selectedLabelColor = MaterialTheme.colorScheme.primary,
                         ),
                         border = null,
+                    )
+                    TextButton(
+                        onClick = { checkAllSources() },
+                        enabled = !probingAll && checkingSources.isEmpty(),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text("检测全部", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                // 两个独立区块：直连 / 需要代理。各自有标题和一行横向滚动的源胶囊，不混在一条里。
+                routeGroups.forEach { group ->
+                    SourceGroupRow(
+                        group = group,
+                        selectedSource = selectedSource,
+                        searched = searched,
+                        hitCounts = hitCounts,
+                        searchable = { app.container.gateway.supportsSearch(it) },
+                        onSelect = { selectedSource = it },
                     )
                 }
-                items(sources, key = { it.id }) { source ->
-                    FilterChip(
-                        selected = selectedSource == source.id,
-                        onClick = { selectedSource = if (selectedSource == source.id) null else source.id },
-                        label = { Text(source.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-                            selectedLabelColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        border = null,
-                    )
                 }
             }
         }
@@ -355,11 +550,19 @@ fun DiscoverScreen(
             )
 
             !searched -> LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp),
             ) {
-                item { SubHeader("我的源", "按可用性排序") }
-                items(sourceCards, key = { "mine-${it.source.id}" }) { card ->
+                item {
+                    val stats = if (selectedSource == null) {
+                        "按可用性排序"
+                    } else {
+                        "已筛选 · ${visibleSourceCards.size} 个"
+                    }
+                    SubHeader("我的源", stats)
+                }
+                items(visibleSourceCards, key = { "mine-${it.source.id}" }) { card ->
                     SourceCardRow(
                         card = card,
                         checking = card.source.id in checkingSources,
@@ -389,16 +592,49 @@ fun DiscoverScreen(
             }
 
             else -> LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp),
             ) {
                 item {
                     val stats = buildString {
                         append("已搜索 $searchedCount/$targetCount 个源")
-                        append(" · ${hits.size} 条")
+                        append(" · ${visibleHits.size} 条")
                         if (skips.isNotEmpty()) append(" · ${skips.size} 个不支持")
                     }
                     SubHeader("搜索结果", stats)
+                }
+                if (visibleHits.isNotEmpty()) {
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                "分组",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            listOf(
+                                SearchGroupMode.SOURCE to "按源",
+                                SearchGroupMode.CATEGORY to "按分类",
+                            ).forEach { (mode, label) ->
+                                FilterChip(
+                                    selected = groupMode == mode,
+                                    onClick = { groupMode = mode },
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                    ),
+                                    border = null,
+                                    modifier = Modifier.padding(end = 6.dp),
+                                )
+                            }
+                        }
+                    }
                 }
                 if (searching) {
                     item {
@@ -432,14 +668,28 @@ fun DiscoverScreen(
                         )
                     }
                 }
-                items(hits.size, key = { index -> "${hits[index].source.id}-${hits[index].item.url}-$index" }) { index ->
-                    val hit = hits[index]
-                    val loading = openingKey == "${hit.source.id}|${hit.item.url}"
-                    ResultRow(
-                        hit = hit,
-                        loading = loading,
-                        onClick = { openRemote(hit.source, hit.item) },
-                    )
+                searchGroups.forEach { group ->
+                    item(key = "group-${groupMode.name}-${group.key}") {
+                        SearchGroupHeader(
+                            title = group.title,
+                            count = group.hits.size,
+                            isCategory = groupMode == SearchGroupMode.CATEGORY,
+                        )
+                    }
+                    items(
+                        count = group.hits.size,
+                        key = { index ->
+                            "hit-${groupMode.name}-${group.key}-${group.hits[index].source.id}-${group.hits[index].item.url}-$index"
+                        },
+                    ) { index ->
+                        val hit = group.hits[index]
+                        val loading = openingKey == "${hit.source.id}|${hit.item.url}"
+                        ResultRow(
+                            hit = hit,
+                            loading = loading,
+                            onClick = { openRemote(hit.source, hit.item) },
+                        )
+                    }
                 }
                 if (skips.isNotEmpty()) {
                     item {
@@ -636,6 +886,105 @@ private fun healthColor(health: String): Color = when (health) {
     else -> Color(0xFF9E9AA8)
 }
 
+private data class SourceFilterGroup(
+    val label: String,
+    val sources: List<SourceInfo>,
+    val accent: Color,
+)
+
+/**
+ * 单个线路分组区块：上方独立标题（圆点 + 名称 + 数量），下方一行横向滚动的源胶囊。
+ * 直连 / 需要代理各自独立成块，不再共用一条筛选条。
+ */
+@Composable
+private fun SourceGroupRow(
+    group: SourceFilterGroup,
+    selectedSource: String?,
+    searched: Boolean,
+    hitCounts: Map<String, Int>,
+    searchable: (String) -> Boolean,
+    onSelect: (String?) -> Unit,
+) {
+    if (group.sources.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(group.accent),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                group.label,
+                style = MaterialTheme.typography.labelMedium,
+                color = group.accent,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "${group.sources.size} 个",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items(group.sources, key = { "src-${it.id}" }) { source ->
+                val count = hitCounts[source.id] ?: 0
+                val canSearch = searchable(source.id)
+                val chipLabel = if (!searched) {
+                    source.name
+                } else {
+                    "${source.name} · " + if (canSearch) "$count" else "不支持"
+                }
+                FilterChip(
+                    selected = selectedSource == source.id,
+                    onClick = { onSelect(if (selectedSource == source.id) null else source.id) },
+                    label = { Text(chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    shape = RoundedCornerShape(999.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = group.accent.copy(alpha = 0.18f),
+                        selectedLabelColor = group.accent,
+                    ),
+                    border = null,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchGroupHeader(title: String, count: Int, isCategory: Boolean) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 2.dp),
+    ) {
+        Text(
+            text = if (isCategory) "分类：$title" else title,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Pill(
+            text = "$count 条",
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 @Composable
 private fun ResultRow(hit: SearchHit, loading: Boolean, onClick: () -> Unit) {
     Row(
@@ -673,6 +1022,14 @@ private fun ResultRow(hit: SearchHit, loading: Boolean, onClick: () -> Unit) {
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Pill(hit.source.name, MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f), MaterialTheme.colorScheme.secondary)
+                if (hit.item.category.isNotBlank()) {
+                    Spacer(Modifier.width(6.dp))
+                    Pill(
+                        text = hit.item.category,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (hit.item.author.isNotBlank()) {
                     Spacer(Modifier.width(6.dp))
                     Text(

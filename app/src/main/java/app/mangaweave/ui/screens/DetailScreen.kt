@@ -99,9 +99,15 @@ fun DetailScreen(
     var forceRefresh by remember { mutableIntStateOf(0) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    // navigation-compose 的每个 destination 都是独立 LifecycleOwner：进入详情页时会立刻
+    // 收到一次 ON_RESUME。若这里无条件 tick++，会把刚发起的详情请求取消并从头再来
+    // （慢源/渲染源表现为「等不到章节，点重试才出来」）。只跳过第一次，返回阅读页后的刷新保留。
+    var firstResume by remember { mutableStateOf(true) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) tick++
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (firstResume) firstResume = false else tick++
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
