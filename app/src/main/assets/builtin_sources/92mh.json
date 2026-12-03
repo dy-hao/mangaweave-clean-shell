@@ -12,6 +12,14 @@
       "referer": "https://www.92mh.com/"
     },
     "flags": ["userAgentMobile"],
+    "searchUrl": "http://api.92mh.com/comic/search?keywords={keyword:}&page={page:1}",
+    "searchRule": {
+      "item": {"selector": "$.items[*]"},
+      "title": {"selector": "$.name"},
+      "cover": {"selector": "$.coverUrl"},
+      "url": {"selector": "$.uri", "regex": "^/", "replacement": "https://www.92mh.com/"},
+      "author": {"selector": "$.author"}
+    },
     "indexRule": {
       "item": {"selector": "li.list-comic"},
       "idCode": {"selector": "a.comic_img", "function": "attr", "param": "href", "regex": "/manhua/(\\d+)/"},

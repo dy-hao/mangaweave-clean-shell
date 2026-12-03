@@ -6,35 +6,35 @@
       "name": "Kemono",
       "domain": "kemono.cr",
       "file": "kemono.json",
-      "version": 1
+      "version": 3
     },
     {
       "key": "18manga",
       "name": "18manga",
       "domain": "18manga.top",
       "file": "18manga.json",
-      "version": 1
+      "version": 3
     },
     {
       "key": "92mh",
       "name": "92漫画",
       "domain": "www.92mh.com",
       "file": "92mh.json",
-      "version": 1
+      "version": 2
     },
     {
       "key": "3hentai",
       "name": "3Hentai",
       "domain": "3hentai.net",
       "file": "3hentai.json",
-      "version": 1
+      "version": 2
     },
     {
       "key": "bilibili",
       "name": "BiliManga",
       "domain": "www.bilimanga.net",
       "file": "bilibili.json",
-      "version": 3
+      "version": 5
     },
     {
       "key": "dm5",

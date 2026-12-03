@@ -6,11 +6,12 @@
     "displayMode": "collection",
     "indexUrl": "https://kemono.cr/posts?o={page:0:50}",
     "latestUrl": "https://kemono.cr/posts?o={page:0:50}",
+    "searchUrl": "https://kemono.cr/posts?q={keyword:}",
     "headers": {
       "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
       "accept-language": "en-US,en;q=0.9"
     },
-    "flags": ["userAgentMobile", "jsNeededIndex", "jsNeededDetail", "jsNeededGallery"],
+    "flags": ["userAgentMobile", "jsNeededIndex", "jsNeededSearch", "jsNeededDetail", "jsNeededGallery"],
     "indexRule": {
       "item": {"selector": "article.post-card"},
       "idCode": {"selector": "this", "function": "attr", "param": "data-id"},
@@ -36,6 +37,7 @@
     "ext": {
       "id": "kemono",
       "version": 1,
+      "requiresProxy": true,
       "note": "Kemono 是纯前端 SPA：列表/详情/附件都由 JS 拉取后注入，因此三段都标了 jsNeeded*，由内置 WebView 整页渲染后再取 DOM；作品页本身即唯一章节，附件 a.fileThumb 的 href 是原图/原文件。"
     }
   }

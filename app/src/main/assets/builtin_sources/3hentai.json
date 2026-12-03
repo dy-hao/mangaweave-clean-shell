@@ -104,6 +104,7 @@
     "ext": {
       "id": "3hentai",
       "version": 1,
+      "requiresProxy": true,
       "note": "3hentai.net 列表每页 25 部、首页含 Popular 区块需排除；详情页 Pages:N 与阅读页 .js-num-pages 决定章内页数。3hentai.net / s*.3hentai.net 在部分网络被 SNI 阻断，需要可用的 DNS/代理网络。"
     }
   }

@@ -6,6 +6,14 @@
     "displayMode": "collection",
     "indexUrl": "https://18manga.top/index.php?page={page:1}",
     "latestUrl": "https://18manga.top/index.php?page={page:1}",
+    "searchUrl": "https://18manga.top/search.php?s={keyword:}&code={code}&hash={hash}",
+    "searchPrepare": {
+      "url": "https://18manga.top/search.php",
+      "params": {
+        "code": {"selector": "input[name=code]", "function": "attr", "param": "value"},
+        "hash": {"selector": "input[name=hash]", "function": "attr", "param": "value"}
+      }
+    },
     "headers": {
       "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
       "accept-language": "zh-CN,zh;q=0.9",
@@ -16,14 +24,14 @@
       "item": {"selector": ".post.grid"},
       "idCode": {"selector": "h3 a", "function": "attr", "param": "href", "regex": "id=([^&]+)"},
       "title": {"selector": "h3 a", "function": "text"},
-      "cover": {"selector": "img.thumb", "function": "attr", "param": "src,data-src"},
+      "cover": {"selector": "img.thumb", "function": "attr", "param": "data-src,src,data-original"},
       "url": {"selector": "h3 a", "function": "attr", "param": "href"},
       "category": {"selector": ".cat", "function": "text"},
       "published": {"selector": ".time", "function": "text"}
     },
     "detailRule": {
       "title": {"selector": "#content-id h3", "function": "text"},
-      "cover": {"selector": "#content-id img", "function": "attr", "param": "src,data-src"},
+      "cover": {"selector": "#content-id img", "function": "attr", "param": "data-src,src,data-original"},
       "category": {"selector": "#content-id a.a1", "function": "text"},
       "published": {"selector": "#td-data", "function": "text", "regex": "发布时间[:：]\\s*(.+)"},
       "chapterRule": {

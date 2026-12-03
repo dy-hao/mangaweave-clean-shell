@@ -8,9 +8,7 @@
     "latestUrl": "https://www.bilimanga.net/filter/lastupdate_0_0_0_0_0_0_0_{page:1}_0_0_0.html",
     "detailUrl": "https://www.bilimanga.net/detail/{idCode:}.html",
     "http1Only": true,
-    "flags": [
-      "jsNeededGallery"
-    ],
+    "flags": [],
     "headers": {
       "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
       "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
@@ -110,7 +108,7 @@
       "image": {
         "selector": "this",
         "function": "attr",
-        "param": "data-src"
+        "param": "data-src,src"
       }
     },
     "ext": {
