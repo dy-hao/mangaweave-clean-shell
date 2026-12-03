@@ -32,12 +32,15 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -105,6 +108,11 @@ fun SettingsScreen(
     val defaultReaderMode by app.container.preferences.defaultReaderMode.collectAsStateWithLifecycle()
     val volumeKeyPaging by app.container.preferences.volumeKeyPaging.collectAsStateWithLifecycle()
     val themeMode by app.container.preferences.themeMode.collectAsStateWithLifecycle()
+    val autoSyncEnabled by app.container.preferences.autoSyncEnabled.collectAsStateWithLifecycle()
+    val feedUrl by app.container.preferences.feedUrl.collectAsStateWithLifecycle()
+    val lastSyncAt by app.container.preferences.lastSyncAt.collectAsStateWithLifecycle()
+    val lastSyncStatus by app.container.preferences.lastSyncStatus.collectAsStateWithLifecycle()
+    var syncing by remember { mutableStateOf(false) }
     val systemDark = isSystemInDarkTheme()
     var confirmClear by remember { mutableStateOf(false) }
     // 源较多时先只展示前几个，避免设置页被源列表占满、把外观/阅读推到很下面。
@@ -216,6 +224,56 @@ fun SettingsScreen(
                         subtitle = "粘贴网址，自动探测列表 / 详情 / 章节 / 图片",
                         trailingChevron = true,
                         onClick = onAddSource,
+                    )
+                }
+            }
+
+            item { SectionLabel("远程源同步", if (autoSyncEnabled) "已开启" else "已关闭") }
+            item {
+                GroupCard {
+                    SettingSwitchRow(
+                        icon = Icons.Rounded.CloudSync,
+                        title = "自动同步源规则",
+                        subtitle = if (autoSyncEnabled) {
+                            "启动时检查一次，之后每 6 小时同步远程 feed"
+                        } else {
+                            "已关闭，只能用下面的「立即同步」手动更新"
+                        },
+                        checked = autoSyncEnabled,
+                        onCheckedChange = { app.container.preferences.setAutoSyncEnabled(it) },
+                    )
+                    GroupDivider(startIndent = 16.dp)
+                    SettingRow(
+                        icon = Icons.Rounded.Sync,
+                        title = if (syncing) "正在同步…" else "立即同步",
+                        subtitle = if (syncing) {
+                            "正在拉取远程 feed 并合并最新规则"
+                        } else {
+                            syncStatusText(lastSyncAt, lastSyncStatus)
+                        },
+                        trailingChevron = !syncing,
+                        onClick = {
+                            if (syncing) return@SettingRow
+                            syncing = true
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    app.container.feedSync.sync("manual")
+                                }
+                                syncing = false
+                                onToast(
+                                    if (result.ok) "同步完成：${result.summary()}"
+                                    else "同步失败：${result.error}",
+                                )
+                            }
+                        },
+                    )
+                    GroupDivider(startIndent = 16.dp)
+                    SettingRow(
+                        icon = Icons.Rounded.Public,
+                        title = "远程 feed",
+                        subtitle = feedUrl,
+                        trailingChevron = false,
+                        onClick = { onToast("同步地址：$feedUrl") },
                     )
                 }
             }
@@ -403,6 +461,16 @@ fun SettingsScreen(
     }
 }
 
+/** 「上次同步：12-03 18:52 · 成功：新增 0 / 更新 2 / 已是最新 10」；从未同步时只显示时间占位。 */
+private fun syncStatusText(lastAt: Long, status: String): String {
+    val time = if (lastAt > 0) {
+        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(lastAt))
+    } else {
+        "从未同步"
+    }
+    return if (status.isBlank()) "上次同步：$time" else "上次同步：$time · $status"
+}
+
 /** 分组标题：位于每张卡片上方，颜色与主题色一致，和行标题形成两级层级。 */
 @Composable
 private fun SectionLabel(title: String, trailing: String? = null) {
@@ -489,6 +557,7 @@ private fun SourceRow(
                     append(source.domain.ifBlank { "本地规则" })
                     append(" · $workCount 部作品")
                     if (source.origin == "builtin") append(" · 内置")
+                    if (source.origin == "feed") append(" · 订阅")
                     if (builtinUpdate) append(" · 可更新")
                     if (!source.enabled) append(" · 已停用")
                 },

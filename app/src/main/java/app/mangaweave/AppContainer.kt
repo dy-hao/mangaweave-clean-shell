@@ -6,6 +6,7 @@ import app.mangaweave.data.BuiltinSourceSeeder
 import app.mangaweave.data.BuiltinSources
 import app.mangaweave.data.BrowseSessionStore
 import app.mangaweave.data.ChapterPageCache
+import app.mangaweave.data.FeedSyncManager
 import app.mangaweave.data.HistoryRepository
 import app.mangaweave.data.RefreshGuard
 import app.mangaweave.data.MangaDb
@@ -48,6 +49,8 @@ class AppContainer(context: Context) {
         gateway = gateway,
     )
     val backupRepository = BackupRepository(db, workRepository, sourceRepository, historyRepository)
+    /** 远程源同步：订阅 feed，启动与每 6 小时把最新规则合并进本地源。 */
+    val feedSync = FeedSyncManager(appContext, sourceRepository, gateway, preferences)
     val pageCountAudit = PageCountAudit(
         db = db,
         works = workRepository,

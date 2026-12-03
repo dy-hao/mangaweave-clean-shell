@@ -48,6 +48,9 @@ class BuiltinSources(private val context: Context) {
 
     fun hasUpdate(source: SourceInfo): Boolean {
         if (source.origin != "builtin" || source.builtinKey.isBlank()) return false
+        // 远程 feed 已经接管这一行（规则通常比安装包新），不再提示「可更新」；
+        // 否则每次同步后设置页都会挂着一条永远消不掉的更新提示。
+        if (source.feedKey.isNotBlank() && source.feedVersion > 0) return false
         val latest = latestVersion(source.builtinKey)
         if (latest <= 0) return false
         // 版本号只是提示的一部分：同版本号但内容不同（旧包写过、备份恢复、再次导入旧分享码）

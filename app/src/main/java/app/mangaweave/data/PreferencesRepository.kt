@@ -52,6 +52,22 @@ class PreferencesRepository(context: Context) {
     )
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
+    /** 远程源同步：启动时与每 6 小时检查一次 feed，默认开启。 */
+    private val _autoSyncEnabled = MutableStateFlow(prefs.getBoolean(KEY_AUTO_SYNC_ENABLED, true))
+    val autoSyncEnabled: StateFlow<Boolean> = _autoSyncEnabled.asStateFlow()
+
+    private val _feedUrl = MutableStateFlow(
+        prefs.getString(KEY_FEED_URL, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_FEED_URL,
+    )
+    val feedUrl: StateFlow<String> = _feedUrl.asStateFlow()
+
+    private val _lastSyncAt = MutableStateFlow(prefs.getLong(KEY_LAST_SYNC_AT, 0L))
+    val lastSyncAt: StateFlow<Long> = _lastSyncAt.asStateFlow()
+
+    /** 上一次同步结果的一句话摘要（成功统计或失败原因）。 */
+    private val _lastSyncStatus = MutableStateFlow(prefs.getString(KEY_LAST_SYNC_STATUS, null).orEmpty())
+    val lastSyncStatus: StateFlow<String> = _lastSyncStatus.asStateFlow()
+
     fun setChapterAscending(value: Boolean) {
         if (_chapterAscending.value == value) return
         prefs.edit().putBoolean(KEY_CHAPTER_ASCENDING, value).apply()
@@ -82,6 +98,28 @@ class PreferencesRepository(context: Context) {
         _themeMode.value = value
         // 同步到系统 per-app 夜间模式，下次冷启动的系统启动页与首帧同色。
         syncApplicationNightMode(appContext, value)
+    }
+
+    fun setAutoSyncEnabled(value: Boolean) {
+        if (_autoSyncEnabled.value == value) return
+        prefs.edit().putBoolean(KEY_AUTO_SYNC_ENABLED, value).apply()
+        _autoSyncEnabled.value = value
+    }
+
+    fun setFeedUrl(url: String) {
+        val clean = url.trim().ifBlank { DEFAULT_FEED_URL }
+        if (_feedUrl.value == clean) return
+        prefs.edit().putString(KEY_FEED_URL, clean).apply()
+        _feedUrl.value = clean
+    }
+
+    fun recordSyncResult(at: Long, status: String) {
+        prefs.edit()
+            .putLong(KEY_LAST_SYNC_AT, at)
+            .putString(KEY_LAST_SYNC_STATUS, status)
+            .apply()
+        _lastSyncAt.value = at
+        _lastSyncStatus.value = status
     }
 
     /** 单源的最近搜索词，最新在前，最多 8 个。 */
@@ -129,8 +167,20 @@ class PreferencesRepository(context: Context) {
         prefs.edit().putString("$KEY_WORK_MODE_PREFIX$workId", value.name).apply()
     }
 
-    private companion object {
-        const val KEY_CHAPTER_ASCENDING = "chapter_ascending"
+    companion object {
+        /** 线上远程源 feed；同步成功后由服务器 rebuild 更新。 */
+        const val DEFAULT_FEED_URL =
+            "http://8.163.96.182:8080/r/f48529f657e2028878dd24ed042a7aaf/feed.json"
+
+        /** 自动同步的最小间隔（6 小时）。 */
+        const val AUTO_SYNC_INTERVAL_MS = 6L * 60 * 60 * 1000
+
+        private const val KEY_AUTO_SYNC_ENABLED = "remote_auto_sync_enabled"
+        private const val KEY_FEED_URL = "remote_feed_url"
+        private const val KEY_LAST_SYNC_AT = "remote_last_sync_at"
+        private const val KEY_LAST_SYNC_STATUS = "remote_last_sync_status"
+
+        private const val KEY_CHAPTER_ASCENDING = "chapter_ascending"
         const val KEY_DIRECTION = "reading_direction"
         const val KEY_READER_MODE = "default_reader_mode"
         const val KEY_VOLUME_KEY_PAGING = "volume_key_paging"

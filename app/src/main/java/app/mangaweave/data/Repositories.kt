@@ -99,6 +99,77 @@ class SourceRepository(private val db: MangaDb) {
         invalidate()
     }
 
+    /** 新增远程 feed 源；id 由调用方按 `feed:<key>` 生成，重复插入会被忽略。 */
+    fun insertFeedSource(
+        id: String,
+        name: String,
+        domain: String,
+        ruleJson: String,
+        key: String,
+        version: Long,
+        hash: String,
+        enabled: Boolean,
+    ) {
+        val values = ContentValues().apply {
+            put("id", id)
+            put("name", name)
+            put("domain", domain)
+            put("rule_json", ruleJson)
+            put("enabled", if (enabled) 1 else 0)
+            put("health", "unknown")
+            put("last_check_at", 0)
+            put("last_error", "")
+            put("last_used_at", 0)
+            put("last_ok_at", 0)
+            put("created_at", System.currentTimeMillis())
+            put("origin", "feed")
+            put("feed_key", key)
+            put("feed_version", version)
+            put("feed_hash", hash)
+        }
+        db.writableDatabase.insertWithOnConflict(
+            "source", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE,
+        )
+        invalidate()
+    }
+
+    /**
+     * 应用远程 feed 规则：更新规则、名称与域名，保留用户的启用状态和健康记录。
+     * 内置源被 feed 覆盖时保留 builtin_key（仍能在源列表里被识别），但不改内置版本，
+     * 由 feed_hash 单独记录「上次被 feed 写入的内容」，用来判断用户是否手动改过。
+     */
+    fun applyFeedRule(
+        id: String,
+        key: String,
+        version: Long,
+        hash: String,
+        name: String,
+        domain: String,
+        ruleJson: String,
+    ) {
+        db.writableDatabase.execSQL(
+            "UPDATE source SET rule_json=?, name=?, domain=?, feed_key=?, feed_version=?, feed_hash=? WHERE id=?",
+            arrayOf(ruleJson, name, domain, key, version, hash, id),
+        )
+        invalidate()
+    }
+
+    /** 内容已一致时只补齐 feed 标识与版本，不重写规则。 */
+    fun adoptFeed(
+        id: String,
+        key: String,
+        version: Long,
+        hash: String,
+        name: String,
+        domain: String,
+    ) {
+        db.writableDatabase.execSQL(
+            "UPDATE source SET name=?, domain=?, feed_key=?, feed_version=?, feed_hash=? WHERE id=?",
+            arrayOf(name, domain, key, version, hash, id),
+        )
+        invalidate()
+    }
+
     /** 用户选择「保持当前规则」：只把已读版本推进到最新，避免每次启动重复提示。 */
     fun markBuiltinVersion(id: String, version: Int) {
         db.writableDatabase.execSQL("UPDATE source SET builtin_version=? WHERE id=?", arrayOf(version, id))
@@ -284,6 +355,9 @@ class SourceRepository(private val db: MangaDb) {
         origin = c.strOr("origin", "user"),
         builtinVersion = c.int("builtin_version"),
         builtinHash = c.strOr("builtin_hash"),
+        feedKey = c.strOr("feed_key"),
+        feedVersion = c.long("feed_version"),
+        feedHash = c.strOr("feed_hash"),
     )
 }
 
