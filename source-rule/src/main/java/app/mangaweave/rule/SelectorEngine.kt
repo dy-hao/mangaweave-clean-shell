@@ -146,6 +146,30 @@ object SelectorEngine {
         return stringify(current)
     }
 
+    /** 属性值清理：srcset 取第一个候选地址，并去掉首尾空白。 */
+    private fun cleanAttr(name: String, raw: String): String {
+        val value = raw.trim()
+        if (name.endsWith("srcset", ignoreCase = true)) {
+            return value.split(',').firstOrNull()?.trim()?.substringBefore(' ')?.trim().orEmpty()
+        }
+        return value
+    }
+
+    /** 懒加载占位图：data: URI、空地址，以及站点通用的 loading/blank/thumbnail 占位文件。 */
+    private fun isLazyPlaceholder(value: String): Boolean {
+        val text = value.trim()
+        if (text.isEmpty()) return true
+        val lower = text.lowercase()
+        if (lower.startsWith("data:") || lower.startsWith("about:") ||
+            lower.startsWith("javascript:") || lower == "#"
+        ) {
+            return true
+        }
+        val file = lower.substringBefore('?').substringBefore('#').substringAfterLast('/')
+        if (file in PLACEHOLDER_FILES) return true
+        return PLACEHOLDER_TOKENS.any { file.contains(it) }
+    }
+
     private fun stringify(node: NodeRef): String = when (node) {
         is NodeRef.Html -> node.element.outerHtml()
         is NodeRef.Json -> when (val v = node.value) {
@@ -165,11 +189,19 @@ object SelectorEngine {
             "attr" -> {
                 val param = def.param?.trim().orEmpty()
                 if (param.isEmpty()) return ""
-                val values = param.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-                    .mapNotNull { if (el.hasAttr(it)) el.attr(it) else null }
-                    .filter { it.isNotBlank() }
-                // param 支持逗号分隔的属性备选：优先取第一个非空值（与原引擎的 join 语义略有差异）
-                values.firstOrNull() ?: ""
+                val names = param.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                val values = names.mapNotNull { name ->
+                    if (el.hasAttr(name)) cleanAttr(name, el.attr(name)) else null
+                }.filter { it.isNotEmpty() }
+                // 懒加载站点常把占位图放在 src、真实地址放在 data-src/data-original。
+                // param 的顺序仍然是首选顺序，但跳过 data:/blank/loading 这类占位值。
+                values.firstOrNull { !isLazyPlaceholder(it) }?.let { return it }
+                // 规则只写了 src、没写 data-src 时，再从常见懒加载属性里补一次。
+                val implicit = LAZY_ATTRS
+                    .filter { it !in names }
+                    .mapNotNull { name -> if (el.hasAttr(name)) cleanAttr(name, el.attr(name)) else null }
+                    .firstOrNull { it.isNotEmpty() && !isLazyPlaceholder(it) }
+                implicit ?: values.firstOrNull() ?: ""
             }
             else -> ""
         }
@@ -242,6 +274,25 @@ object SelectorEngine {
         }
 
     private val BASE_FUNCTIONS = setOf("html", "text", "attr")
+
+    /** 规则没显式写 data-src 时的兜底属性；顺序按常见站点优先级。 */
+    private val LAZY_ATTRS = listOf(
+        "data-src", "data-original", "data-lazy-src", "data-echo",
+        "data-url", "data-original-src", "data-srcset", "srcset",
+    )
+
+    /** 只有这些文件名才视为占位图，避免把正常的 thumbnail-xxx.webp 误判。 */
+    private val PLACEHOLDER_FILES = setOf(
+        "thumbnail.png", "thumbnail.jpg", "thumb.png", "thumb.jpg",
+        "default.png", "default.jpg", "loading.gif", "blank.gif",
+        "spacer.gif", "lazy.png", "lazy.jpg", "placeholder.png",
+        "placeholder.jpg", "noimage.png", "no-image.png", "grey.gif", "gray.gif",
+    )
+
+    private val PLACEHOLDER_TOKENS = listOf(
+        "placeholder", "loading", "lazyload", "lazy-load", "spacer",
+        "blank.", "noimage", "no-image", "transparent.",
+    )
 }
 
 /** LZString.decompressFromBase64 的最小可用实现（与 lz-string 字节码兼容）。 */

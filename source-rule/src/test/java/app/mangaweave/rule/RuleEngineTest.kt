@@ -32,12 +32,17 @@ class RuleEngineTest {
             url: String,
             headers: Map<String, String>,
             scrollToEnd: Boolean,
+            waitSelector: String?,
         ): RenderResult {
             calls++
             return RenderResult(html, finalUrl ?: url)
         }
 
-        override suspend fun renderGalleryPage(url: String, headers: Map<String, String>): RenderResult {
+        override suspend fun renderGalleryPage(
+            url: String,
+            headers: Map<String, String>,
+            waitSelector: String?,
+        ): RenderResult {
             calls++
             return RenderResult(html, finalUrl ?: url)
         }
@@ -140,6 +145,38 @@ class RuleEngineTest {
         assertEquals("http://fixture.test/img/1.png", first.cover)
         assertEquals("http://fixture.test/detail/1.html", first.url)
         assertEquals("1", first.idCode)
+    }
+
+    @Test
+    fun `封面跳过懒加载占位图并补全协议相对地址`() = runBlocking {
+        val html = """
+            <html><body>
+              <div class="item">
+                <a href="/detail/1.html" title="懒加载测试">
+                  <img src="/themes/thumbnail.png" data-src="//cdn.test/cover/1.webp">
+                </a>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val rule = """
+            {
+              "schemaVersion": 1,
+              "site": {
+                "name": "Lazy",
+                "domain": "fixture.test",
+                "indexUrl": "http://fixture.test/",
+                "indexRule": {
+                  "item": {"selector": ".item"},
+                  "title": {"selector": "a", "function": "attr", "param": "title"},
+                  "cover": {"selector": "img", "function": "attr", "param": "src"},
+                  "url": {"selector": "a", "function": "attr", "param": "href"}
+                }
+              }
+            }
+        """.trimIndent()
+        val fetcher = FakeFetcher(mapOf("http://fixture.test/" to html))
+        val page = RuleEngine(RuleParser.parse(rule), fetcher).list()
+        assertEquals("http://cdn.test/cover/1.webp", page.items.first().cover)
     }
 
     @Test
@@ -300,6 +337,31 @@ class RuleEngineTest {
         val page = RuleEngine(RuleParser.parse(ruleJson()), fetcher, renderer = renderer).list()
         assertEquals(3, page.items.size)
         assertEquals(1, renderer.calls)
+    }
+
+    @Test
+    fun `已渲染但首页为空时再渲染一次`() = runBlocking {
+        var calls = 0
+        val renderer = object : WebRenderer {
+            override suspend fun render(url: String, headers: Map<String, String>, scrollToEnd: Boolean): String = ""
+
+            override suspend fun renderPage(
+                url: String,
+                headers: Map<String, String>,
+                scrollToEnd: Boolean,
+                waitSelector: String?,
+            ): RenderResult {
+                calls++
+                return RenderResult(if (calls == 1) "<html><body><div id='root'></div></body></html>" else indexHtml, url)
+            }
+        }
+        val rule = ruleJson().replace(
+            "\"name\": \"Fixture\",",
+            "\"name\": \"Fixture\", \"flags\": [\"jsNeededIndex\"],",
+        )
+        val page = RuleEngine(RuleParser.parse(rule), FakeFetcher(emptyMap()), renderer = renderer).list()
+        assertEquals(3, page.items.size)
+        assertEquals(2, calls)
     }
 
     @Test

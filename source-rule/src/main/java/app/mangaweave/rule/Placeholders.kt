@@ -19,6 +19,8 @@ object Placeholders {
         domain: String = "",
         baseUrl: String = "",
         rawKeyword: Boolean = false,
+        /** 规则在请求前动态取得的变量（如搜索页的 code/hash），按 `{key}` 原样替换。 */
+        extra: Map<String, String> = emptyMap(),
     ): Resolved {
         var rawUrl = template
         var body: String? = null
@@ -59,6 +61,9 @@ object Placeholders {
             }
             raw = Regex("\\{urlQuery:([^}]+)\\}", RegexOption.IGNORE_CASE).replace(raw) { m ->
                 urlQuery(safeUri(baseUrl), m.groupValues[1].trim())
+            }
+            extra.forEach { (key, value) ->
+                raw = raw.replace("{$key}", value)
             }
             return raw
         }

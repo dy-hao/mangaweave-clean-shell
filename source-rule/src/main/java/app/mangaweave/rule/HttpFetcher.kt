@@ -73,12 +73,21 @@ fun interface WebRenderer {
 
     /**
      * 普通页面渲染，并带回浏览器最终地址（跟随 meta/JS 跳转后）。
-     * 默认实现拿不到最终地址，回退到请求地址；Android 实现会覆盖它。
+     * [waitSelector] 为目标内容的 CSS 选择器：页面真正出现该节点才收工，
+     * 既避免固定等待浪费的时间，也避免把只有骨架/封面的半成品 DOM 当成最终页面。
+     * 默认实现拿不到最终地址与就绪信号，回退到请求地址；Android 实现会覆盖它。
      */
-    suspend fun renderPage(url: String, headers: Map<String, String>, scrollToEnd: Boolean): RenderResult =
-        RenderResult(render(url, headers, scrollToEnd), url)
+    suspend fun renderPage(
+        url: String,
+        headers: Map<String, String>,
+        scrollToEnd: Boolean,
+        waitSelector: String? = null,
+    ): RenderResult = RenderResult(render(url, headers, scrollToEnd), url)
 
     /** 阅读页渲染，并带回最终地址。 */
-    suspend fun renderGalleryPage(url: String, headers: Map<String, String>): RenderResult =
-        RenderResult(renderGallery(url, headers), url)
+    suspend fun renderGalleryPage(
+        url: String,
+        headers: Map<String, String>,
+        waitSelector: String? = null,
+    ): RenderResult = RenderResult(renderGallery(url, headers), url)
 }

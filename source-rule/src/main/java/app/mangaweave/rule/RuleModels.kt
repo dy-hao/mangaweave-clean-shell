@@ -28,6 +28,11 @@ data class SiteDef(
     val mirrors: List<String>? = null,
     /** 搜索结果页的列表规则；缺省回退 indexRule。 */
     val searchRule: ListRule? = null,
+    /**
+     * 搜索前先访问的页面与需要提取的令牌（如 18manga 的 code/hash）。
+     * 提取结果以 `{key}` 形式注入 searchUrl。
+     */
+    val searchPrepare: SearchPrepareDef? = null,
     val galleryUrl: String? = null,
     val headers: Map<String, String>? = null,
     /**
@@ -47,6 +52,13 @@ data class SiteDef(
     val ext: ExtDef? = null,
 )
 
+data class SearchPrepareDef(
+    val url: String? = null,
+    val headers: Map<String, String>? = null,
+    /** 变量名 → 从 prepare 页面提取值的选择器。 */
+    val params: Map<String, SelectorDef>? = null,
+)
+
 data class ExtDef(
     val id: String? = null,
     val version: Int? = null,
@@ -56,6 +68,8 @@ data class ExtDef(
     val note: String? = null,
     /** 站点确实没有可用的站内搜索时写明原因；聚合搜索会据此标注「不支持搜索」。 */
     val searchUnavailable: String? = null,
+    /** 该源在部分网络下必须走代理才能访问；发现页据此把源按钮分到「需要代理」组。 */
+    val requiresProxy: Boolean? = null,
     @SerializedName("createdAt") val createdAt: Long? = null,
     /** 需要在规则之外补一次 JSON 接口请求的站点（如章节/图片由 JS 异步加载）。 */
     val chapterApi: ChapterApiDef? = null,

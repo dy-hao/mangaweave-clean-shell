@@ -62,7 +62,34 @@ class RuleEngine(
         val rule = config.searchRule ?: config.indexRule ?: config.listRules?.firstOrNull()
             ?: throw RuleException("search", null, "该源没有搜索用的列表规则")
         val url = config.searchUrl ?: throw RuleException("search", null, "该源没有配置 searchUrl")
-        return runList(config, rule, url, page, pageIndex, keyword)
+        val extra = loadSearchPrepareVars(config, keyword, page)
+        return runList(config, rule, url, page, pageIndex, keyword, extra = extra)
+    }
+
+    /**
+     * 部分站点（如 18manga）的搜索结果页要求同一次会话内从搜索页带出 code/hash。
+     * 先抓 prepare 页提取令牌，再注入 searchUrl 的 `{code}` / `{hash}`。
+     */
+    private suspend fun loadSearchPrepareVars(
+        config: SiteDef,
+        keyword: String,
+        page: Int,
+    ): Map<String, String> {
+        val prepare = config.searchPrepare ?: return emptyMap()
+        val prepareUrl = prepare.url?.trim().orEmpty()
+        if (prepareUrl.isBlank()) return emptyMap()
+        val loaded = load(
+            config,
+            prepareUrl,
+            "SearchPrepare",
+            page = page,
+            keyword = keyword,
+            baseUrl = prepareUrl,
+        )
+        val ctx = buildContext(loaded, config, loaded.finalUrl)
+        return prepare.params.orEmpty().mapNotNull { (key, def) ->
+            extractField(def, ctx).takeIf { it.isNotBlank() }?.let { key to it }
+        }.toMap()
     }
 
     /** 规则是否声明了源内分类。 */
@@ -125,17 +152,17 @@ class RuleEngine(
         if (url.isBlank()) throw RuleException("detail", null, "详情地址为空")
         val config = parsed.resolve(pageIndex)
         val rule = config.detailRule ?: throw RuleException("detail", null, "该源没有 detailRule")
-        val loaded = load(config, url, "Detail", page = 1, baseUrl = url)
+        var loaded = load(config, url, "Detail", page = 1, baseUrl = url)
         var ctx = buildContext(loaded, config, url)
         var base = loaded.finalUrl
 
         val result = DetailItem(url = base)
-        val title = extractField(rule.title ?: rule.name, ctx)
-        val cover = extractField(rule.cover ?: rule.thumbnail, ctx)
-        val author = extractField(rule.author, ctx)
-        val category = extractField(rule.category, ctx)
-        val description = extractField(rule.description, ctx)
-        val status = extractField(rule.status, ctx)
+        var title = extractField(rule.title ?: rule.name, ctx)
+        var cover = extractField(rule.cover ?: rule.thumbnail, ctx)
+        var author = extractField(rule.author, ctx)
+        var category = extractField(rule.category, ctx)
+        var description = extractField(rule.description, ctx)
+        var status = extractField(rule.status, ctx)
 
         // 两级页面：详情页拿不到章节时跳到 photoAlbumLink 指向的页面
         if (rule.photoAlbumLink != null) {
@@ -145,34 +172,29 @@ class RuleEngine(
                     val album = load(config, albumUrl, "DetailPhotoAlbum", page = 1, baseUrl = base)
                     ctx = buildContext(album, config, albumUrl)
                     base = album.finalUrl
+                    loaded = album
                 } catch (t: Throwable) {
                     // 二级页失败不阻断详情主体，保留已取到的字段
                 }
             }
         }
 
-        val chapters = mutableListOf<ChapterItem>()
-        val chapterRule = rule.chapterRule
-        if (chapterRule?.item != null) {
-            for (node in SelectorEngine.extractAll(chapterRule.item, ctx)) {
-                val itemCtx = itemContext(ctx, node)
-                val chapterUrl = Placeholders.absoluteUrl(
-                    extractField(chapterRule.url ?: chapterRule.link, itemCtx),
-                    base,
-                )
-                if (chapterUrl.isBlank()) continue
-                val chapterTitle = extractField(chapterRule.title ?: chapterRule.name, itemCtx)
-                val idCode = extractField(chapterRule.idCode, itemCtx)
-                val datetime = extractField(chapterRule.datetime, itemCtx)
-                chapters.add(
-                    ChapterItem(
-                        idCode = idCode,
-                        title = chapterTitle.ifBlank { "第 ${chapters.size + 1} 话" },
-                        url = chapterUrl,
-                        datetime = datetime,
-                    ),
-                )
-            }
+        var chapters = extractChapters(rule.chapterRule, ctx, base)
+        // 静态 HTML 没有章节（首屏由 JS 注入 / 刚被 WAF 挑战页替换 / 站点间歇性 502）：
+        // 自动用 WebView 渲染当前详情页再解析一次，而不是把「0 话」交给用户手动重试。
+        if (chapters.isEmpty() && !loaded.rendered && renderer != null &&
+            rule.chapterRule?.item != null
+        ) {
+            loaded = load(config, base, "Detail", page = 1, baseUrl = base, forceRender = true)
+            ctx = buildContext(loaded, config, loaded.finalUrl)
+            base = loaded.finalUrl
+            title = extractField(rule.title ?: rule.name, ctx)
+            cover = extractField(rule.cover ?: rule.thumbnail, ctx)
+            author = extractField(rule.author, ctx)
+            category = extractField(rule.category, ctx)
+            description = extractField(rule.description, ctx)
+            status = extractField(rule.status, ctx)
+            chapters = extractChapters(rule.chapterRule, ctx, base)
         }
 
         val tags = mutableListOf<String>()
@@ -913,6 +935,7 @@ class RuleEngine(
         keyword: String?,
         tag: String = if (keyword != null) "Search" else "Index",
         baseUrl: String = "",
+        extra: Map<String, String> = emptyMap(),
     ): ListPage {
         var loaded = try {
             load(
@@ -921,6 +944,7 @@ class RuleEngine(
                 page = page,
                 keyword = keyword ?: "",
                 baseUrl = baseUrl.ifBlank { template },
+                extra = extra,
             )
         } catch (t: RuleException) {
             // 静态分页站点翻过最后一页通常返回 404/410，这是「没有更多」而不是加载失败；
@@ -945,7 +969,10 @@ class RuleEngine(
 
         // 静态 HTML 解析为空、且不是规则明确要求渲染的页面：用内置浏览器再跑一次。
         // 覆盖「首屏由 JS 注入 / 挑战页刚刚通过」的站点，避免用户必须手写 jsNeededIndex。
-        if (items.isEmpty() && !loaded.rendered && renderer != null) {
+        // 已渲染但仍为空时只在首页重试：SPA（Kemono）冷启动时入口 JS 可能还没下载完，
+        // WebView 已到截止时间却只拿到空壳 DOM；第二次渲染命中缓存即可拿到条目。
+        val retryEmptyRender = items.isEmpty() && renderer != null && (!loaded.rendered || page <= 1)
+        if (retryEmptyRender) {
             val retried = runCatching {
                 load(
                     config, template, tag,
@@ -953,6 +980,7 @@ class RuleEngine(
                     keyword = keyword ?: "",
                     baseUrl = baseUrl.ifBlank { template },
                     forceRender = true,
+                    extra = extra,
                 )
             }.getOrNull()
             if (retried != null && retried.body.isNotBlank()) {
@@ -1002,6 +1030,31 @@ class RuleEngine(
                 published = extractField(rule.published, itemCtx),
             )
         }
+    }
+
+    private fun extractChapters(rule: ChapterRule?, ctx: EvalContext, base: String): List<ChapterItem> {
+        val itemDef = rule?.item ?: return emptyList()
+        val chapters = mutableListOf<ChapterItem>()
+        for (node in SelectorEngine.extractAll(itemDef, ctx)) {
+            val itemCtx = itemContext(ctx, node)
+            val chapterUrl = Placeholders.absoluteUrl(
+                extractField(rule.url ?: rule.link, itemCtx),
+                base,
+            )
+            if (chapterUrl.isBlank()) continue
+            val chapterTitle = extractField(rule.title ?: rule.name, itemCtx)
+            val idCode = extractField(rule.idCode, itemCtx)
+            val datetime = extractField(rule.datetime, itemCtx)
+            chapters.add(
+                ChapterItem(
+                    idCode = idCode,
+                    title = chapterTitle.ifBlank { "第 ${chapters.size + 1} 话" },
+                    url = chapterUrl,
+                    datetime = datetime,
+                ),
+            )
+        }
+        return chapters
     }
 
     private fun extractField(def: SelectorDef?, ctx: EvalContext): String {
@@ -1078,7 +1131,12 @@ class RuleEngine(
         val headers = LinkedHashMap<String, String>()
         site.headers?.forEach { (k, v) -> headers[k] = v }
         ruleHeaders?.forEach { (k, v) -> headers[k] = v }
-        cookie?.takeIf { it.isNotBlank() }?.let { headers["cookie"] = it }
+        // 规则里写死的 Cookie（如 bilimanga 的 night=0）是站点识别客户端的一部分，
+        // 不能被 CookieJar 里的会话 Cookie 整段覆盖，否则站点会退回「只给 JS 空壳页」。
+        cookie?.takeIf { it.isNotBlank() }?.let { extra ->
+            val declared = headers["cookie"]?.trim().orEmpty()
+            headers["cookie"] = if (declared.isEmpty()) extra else "$declared; $extra"
+        }
         return headers
     }
 
@@ -1088,9 +1146,33 @@ class RuleEngine(
      * 有站点对 PC 版和阅读页要求不同 UA（如腾讯动漫：列表必须桌面 UA 才是 HTML，
      * 阅读页图片只有手机 UA 才注入 DOM）。规则级 headers 之前被忽略，这里补上。
      */
+    /**
+     * 渲染完成判定用的目标选择器：页面里真正出现列表项/章节项才算渲染完成。
+     * 只传标准 CSS（Jsoup 的 `:contains` / `:eq` 等扩展在 WebView 里会报错）。
+     */
+    private fun waitSelectorFor(site: SiteDef, tag: String): String? {
+        val selector = when (tag) {
+            "Detail", "DetailPhotoAlbum" -> site.detailRule?.chapterRule?.item?.selector
+            "List", "Latest" -> site.indexRule?.item?.selector
+            "Search" -> site.searchRule?.item?.selector ?: site.indexRule?.item?.selector
+            "Category" -> site.category?.rule?.item?.selector
+            "CategoryList" -> site.category?.listRule?.item?.selector
+                ?: site.indexRule?.item?.selector
+            // 阅读页不能用 item 选择器当等待条件：图片节点通常一开始就在 DOM 里，
+            // 但 src 还是占位符/懒加载。等选择器命中会提前收工，反而拿不到解密后的图片。
+            else -> null
+        }?.trim()
+        if (selector.isNullOrEmpty() || selector == "this") return null
+        if (listOf(":contains(", ":eq(", ":gt(", ":lt(", ":has(").any { selector.contains(it) }) {
+            return null
+        }
+        return selector
+    }
+
     private fun headersForTag(site: SiteDef, tag: String): Map<String, String>? = when (tag) {
         "List", "Latest" -> site.indexRule?.headers
         "Search" -> site.searchRule?.headers
+        "SearchPrepare" -> site.searchPrepare?.headers
         "Category" -> site.category?.rule?.headers
         "CategoryList" -> site.category?.listRule?.headers ?: site.indexRule?.headers
         "Detail", "DetailPhotoAlbum" -> site.detailRule?.headers
@@ -1109,6 +1191,8 @@ class RuleEngine(
         baseUrl: String = "",
         /** 跳过 OkHttp，直接用 WebView 整页渲染（用于静态抓取拿不到内容的兜底）。 */
         forceRender: Boolean = false,
+        /** 规则在请求前动态取得的变量（如搜索令牌），替换 `{key}`。 */
+        extra: Map<String, String> = emptyMap(),
     ): FetchResponse {
         val flags = flagsOf(site)
         val resolved = Placeholders.resolve(
@@ -1120,22 +1204,22 @@ class RuleEngine(
             domain = site.domain.orEmpty(),
             baseUrl = baseUrl,
             rawKeyword = false,
+            extra = extra,
         )
 
         val needsJs = "jsNeededAll" in flags || "jsNeeded$tag" in flags
         if (needsJs || forceRender) {
+            if (renderer == null) {
+                throw RuleException("fetch", null, "该页面需要 WebView 渲染（jsNeeded$tag），当前版本未启用渲染兜底")
+            }
             val pageHeaders = headersOf(site, headersForTag(site, tag))
             val rendered = renderPage(
                 url = resolved.url,
                 tag = tag,
                 headers = pageHeaders,
                 scrollToEnd = "scroll$tag" in flags,
-            ) ?: throw RuleException(
-                "fetch",
-                null,
-                if (forceRender) "页面需要浏览器渲染才能取得内容，但 WebView 渲染失败：${resolved.url}"
-                else "该页面需要 WebView 渲染（jsNeeded$tag），当前版本未启用渲染兜底",
-            )
+                waitSelector = waitSelectorFor(site, tag),
+            ) ?: throw RuleException("fetch", null, "WebView 渲染失败（页面空白）：${resolved.url}")
             return rendered
         }
 
@@ -1165,6 +1249,8 @@ class RuleEngine(
 
         var lastError: Throwable? = null
         var cookieRetried = false
+        var serverRetried = false
+        val waitSelector = waitSelectorFor(site, tag)
         val attempts = mirrorAttempts(site, url)
         attempts.forEachIndexed { index, attempt ->
             val fetchRequest = FetchRequest(
@@ -1184,10 +1270,11 @@ class RuleEngine(
                 if (index == attempts.lastIndex) throw t
                 return@forEachIndexed
             }
+
             if (response.status < 400) {
                 // 200 也可能是 Cloudflare/JS 挑战页：交给 WebView 真正跑一遍脚本再取 DOM。
                 if (challengeMarker(response.body) != null) {
-                    val rendered = renderPage(attempt, tag, headers, "scroll$tag" in flags)
+                    val rendered = renderPage(attempt, tag, headers, "scroll$tag" in flags, waitSelector)
                     if (rendered != null && challengeMarker(rendered.body) == null) return rendered
                 }
                 return response
@@ -1203,15 +1290,25 @@ class RuleEngine(
                 if (retry != null && retry.status < 400) {
                     val marker = challengeMarker(retry.body)
                     if (marker == null) return retry
-                    val rendered = renderPage(attempt, tag, headers, "scroll$tag" in flags)
+                    val rendered = renderPage(attempt, tag, headers, "scroll$tag" in flags, waitSelector)
                     if (rendered != null && challengeMarker(rendered.body) == null) return rendered
                     return retry
                 }
             }
+            // 502/503/504 多为站点瞬时抖动：先原样重试一次，比直接开 WebView 快得多。
+            // 92mh 的详情页就会间歇性返回 16B 的 502。
+            if (response.status in setOf(500, 502, 503, 504) && !serverRetried &&
+                fetchRequest.method == "GET"
+            ) {
+                serverRetried = true
+                kotlinx.coroutines.delay(400)
+                val retry = runCatching { fetcher.fetch(fetchRequest) }.getOrNull()
+                if (retry != null && retry.status < 400 && challengeMarker(retry.body) == null) return retry
+            }
             // 403/429/5xx 通常是 WAF 挑战或站点抖动：先换镜像域名，仍失败则用浏览器整页渲染。
             val transient = response.status == 403 || response.status == 429 || response.status >= 500
             if (transient) {
-                val rendered = renderPage(attempt, tag, headers, "scroll$tag" in flags)
+                val rendered = renderPage(attempt, tag, headers, "scroll$tag" in flags, waitSelector)
                 if (rendered != null) return rendered
             }
             if (!transient || index == attempts.lastIndex) throw error
@@ -1225,13 +1322,14 @@ class RuleEngine(
         tag: String,
         headers: Map<String, String>,
         scrollToEnd: Boolean,
+        waitSelector: String? = null,
     ): FetchResponse? {
         val engineRenderer = renderer ?: return null
         return try {
             val result = if (tag == "Gallery") {
-                engineRenderer.renderGalleryPage(url, headers)
+                engineRenderer.renderGalleryPage(url, headers, waitSelector)
             } else {
-                engineRenderer.renderPage(url, headers, scrollToEnd)
+                engineRenderer.renderPage(url, headers, scrollToEnd, waitSelector)
             }
             if (result.html.isBlank()) return null
             FetchResponse(
