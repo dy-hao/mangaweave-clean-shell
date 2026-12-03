@@ -91,6 +91,12 @@ data class SourceInfo(
     val builtinVersion: Int = 0,
     /** 上一次由安装包写入的规则指纹；与当前规则不一致说明用户改过。 */
     val builtinHash: String = "",
+    /** 远程 feed 的稳定 key；非空表示这一行由远程源同步维护。 */
+    val feedKey: String = "",
+    /** 已应用的远程 feed 版本（feed 内单调递增）；小于远程版本表示有更新。 */
+    val feedVersion: Long = 0,
+    /** 上一次由远程 feed 写入的规则指纹；与当前规则不一致说明用户改过。 */
+    val feedHash: String = "",
 )
 
 data class MigrationLog(

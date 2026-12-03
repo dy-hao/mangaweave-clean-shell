@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import app.mangaweave.rule.RuleParser
 import app.mangaweave.rule.SitePresets
 
-class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", null, 8) {
+class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", null, 9) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -235,6 +235,13 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
             db.execSQL("ALTER TABLE source ADD COLUMN origin TEXT NOT NULL DEFAULT 'user'")
             db.execSQL("ALTER TABLE source ADD COLUMN builtin_version INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE source ADD COLUMN builtin_hash TEXT NOT NULL DEFAULT ''")
+        }
+        if (oldVersion < 9) {
+            // 远程源同步：feed_key 对应远程 feed 的稳定 key，feed_version 为已应用版本，
+            // feed_hash 记录上次由 feed 写入的规则指纹（规则被用户改过后不再自动覆盖）。
+            db.execSQL("ALTER TABLE source ADD COLUMN feed_key TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE source ADD COLUMN feed_version INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE source ADD COLUMN feed_hash TEXT NOT NULL DEFAULT ''")
         }
     }
 }
