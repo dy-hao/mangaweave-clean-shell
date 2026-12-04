@@ -62,17 +62,12 @@ function Add-Skip([string]$name, [string]$detail) {
     if ($detail) { Write-Host ("         " + $detail) -ForegroundColor DarkYellow }
 }
 
-function Assert-FileExists([string]$rel, [string]$name, [switch]$Fatal) {
+function Assert-FileExists([string]$rel, [string]$name) {
     if (Test-Path (Join-Path $root $rel)) {
         Add-Pass $name
-        return $true
-    }
-    if ($Fatal) {
-        Add-Fail $name ("missing file: " + $rel)
     } else {
         Add-Fail $name ("missing file: " + $rel)
     }
-    return $false
 }
 
 function Assert-Contains([string]$rel, [string]$pattern, [string]$name) {
@@ -441,13 +436,12 @@ if ($WithEmulator) {
 
         function Get-NodeCenter($node) {
             if (-not $node) { return $null }
-            if ([string]$node.bounds -match '\[(\d+),(\d+)\]\[(\d+),(\d+)\]') {
-                return @(
-                    ([int]$matches[1] + [int]$matches[3]) / 2,
-                    ([int]$matches[2] + [int]$matches[4]) / 2
-                )
-            }
-            return $null
+            if ($node -is [array]) { $node = $node[0] }
+            $m = [regex]::Match([string]$node.bounds, '\[(\d+),(\d+)\]\[(\d+),(\d+)\]')
+            if (-not $m.Success) { return $null }
+            $cx = ([int]$m.Groups[1].Value + [int]$m.Groups[3].Value) / 2
+            $cy = ([int]$m.Groups[2].Value + [int]$m.Groups[4].Value) / 2
+            return @($cx, $cy)
         }
 
         function Tap-Node($node) {
@@ -497,12 +491,40 @@ if ($WithEmulator) {
             return @(1080, 1920)
         }
 
+        function Prepare-Device {
+            # 模拟器闲置后可能锁屏/下拉通知栏/弹出电源菜单，先统一唤醒并回到桌面。
+            $null = Invoke-Adb @("shell", "input", "keyevent", "4")
+            $null = Invoke-Adb @("shell", "input", "keyevent", "224")
+            $null = Invoke-Adb @("shell", "wm", "dismiss-keyguard")
+            $null = Invoke-Adb @("shell", "cmd", "statusbar", "collapse")
+            $null = Invoke-Adb @("shell", "input", "keyevent", "3")
+            Start-Sleep -Milliseconds 800
+        }
+
+        function Get-TopActivity {
+            $out = (Invoke-Adb @("shell", "dumpsys", "activity", "activities")) -join "`n"
+            $m = [regex]::Match($out, 'topResumedActivity=[^\n]*?([A-Za-z0-9_\.]+)/')
+            if ($m.Success) { return $m.Groups[1].Value }
+            return ""
+        }
+
+        function Dismiss-Keyboard {
+            $ime = (Invoke-Adb @("shell", "dumpsys", "input_method")) -join "`n"
+            if ($ime -match 'mInputShown=true') {
+                $null = Invoke-Adb @("shell", "input", "keyevent", "4")
+                Start-Sleep -Milliseconds 500
+            }
+        }
+
         function Tap-Tab([int]$index) {
+            # 键盘弹起时底栏被 IME 覆盖，先收起键盘再点 tab。
+            Dismiss-Keyboard
             $size = Get-ScreenSize
             $w = $size[0]; $h = $size[1]
             $x = [int]($w * (2 * $index + 1) / 8.0)
             $y = [int]($h - 42)
             $null = Invoke-Adb @("shell", "input", "tap", [string]$x, [string]$y)
+            Start-Sleep -Milliseconds 700
         }
 
         function Query-Db([string]$sql) {
@@ -532,15 +554,40 @@ if ($WithEmulator) {
         }
 
         function Test-Network {
+            # 模拟器通常禁 ICMP，改用 TCP 建连判断（规则 feed 与公共 DNS 二选一）。
             $prev = $ErrorActionPreference
             $ErrorActionPreference = "Continue"
             try {
-                $out = & $script:adb shell ping -c 1 -W 2 8.8.8.8 2>$null
-                return (@($out) -join "`n") -match '1 received|1 packets received|bytes from'
+                foreach ($target in @("8.163.96.182 8080", "1.1.1.1 80", "8.8.8.8 53")) {
+                    $out = & $script:adb shell "nc -z -w 3 $target; echo RC=`$?" 2>$null
+                    if ((@($out) -join " ") -match 'RC=0') { return $true }
+                }
+                return $false
             } catch {
                 return $false
             } finally {
                 $ErrorActionPreference = $prev
+            }
+        }
+
+        function Scroll-UntilText([string]$text, [int]$maxSwipes) {
+            $size = Get-ScreenSize
+            $w = $size[0]; $h = $size[1]
+            for ($i = 0; $i -lt $maxSwipes; $i++) {
+                $node = Find-UiText $text
+                if ($node) { return $node }
+                $null = Invoke-Adb @("shell", "input", "swipe", [string][int]($w / 2), [string][int]($h * 0.78), [string][int]($w / 2), [string][int]($h * 0.32), "260")
+                Start-Sleep -Milliseconds 700
+            }
+            return (Find-UiText $text)
+        }
+
+        function Scroll-ToTop([int]$times) {
+            $size = Get-ScreenSize
+            $w = $size[0]; $h = $size[1]
+            for ($i = 0; $i -lt $times; $i++) {
+                $null = Invoke-Adb @("shell", "input", "swipe", [string][int]($w / 2), [string][int]($h * 0.32), [string][int]($w / 2), [string][int]($h * 0.85), "200")
+                Start-Sleep -Milliseconds 400
             }
         }
 
@@ -580,12 +627,21 @@ if ($WithEmulator) {
                 }
 
                 # ---- 冷启动 + 底栏 ----
+                Prepare-Device
                 $null = Invoke-Adb @("shell", "am", "force-stop", $Package)
                 $null = Invoke-Adb @("logcat", "-c")
                 $null = Invoke-Adb @("shell", "am", "start", "-n", ($Package + "/.MainActivity"))
-                $started = Wait-UiText "书架" 20
+                Start-Sleep -Seconds 1
+                $top = Get-TopActivity
+                if ($top -ne $Package) {
+                    # 首次启动偶发被锁屏/通知栏挡住，重试一次。
+                    Prepare-Device
+                    $null = Invoke-Adb @("shell", "am", "start", "-n", ($Package + "/.MainActivity"))
+                }
+                $started = Wait-UiPattern '部收藏' 25
+                if (-not $started) { $started = Wait-UiText "书架" 5 }
                 if (-not $started) {
-                    Add-Fail "冷启动后进入书架" "20s 内没看到书架页"
+                    Add-Fail "冷启动后进入书架" "25s 内没看到书架页"
                 } else {
                     Add-Pass "冷启动后进入书架"
                     $texts = Get-UiTexts
@@ -598,6 +654,7 @@ if ($WithEmulator) {
 
                 # ---- 发现页分组 ----
                 Tap-Tab 1
+                Scroll-ToTop 3
                 $discoverReady = Wait-UiText "我的源" 15
                 if (-not $discoverReady) { $discoverReady = Wait-UiText "源筛选" 5 }
                 if (-not $discoverReady) {
@@ -646,17 +703,32 @@ if ($WithEmulator) {
 
                 # ---- 设置页：阅读方向 / 音量键 / 远程同步 ----
                 Tap-Tab 3
-                $settingsReady = Wait-UiText "音量键翻页" 15
+                Scroll-ToTop 3
+                $settingsReady = Wait-UiText "源管理" 15
+                if (-not $settingsReady) { $settingsReady = Wait-UiText "设置" 5 }
                 if (-not $settingsReady) {
-                    Add-Fail "进入设置页" "15s 内没看到『音量键翻页』"
+                    Add-Fail "进入设置页" "15s 内没看到设置页内容"
+                    Write-Host ("  [debug] 当前界面: " + ((Get-UiTexts) -join " | ")) -ForegroundColor DarkGray
                 } else {
                     Add-Pass "进入设置页"
-                    $texts = Get-UiTexts
-                    Assert-True ($texts -contains "阅读方向") "设置页有『阅读方向』" "未找到『阅读方向』"
-                    Assert-True ($texts -contains "音量键翻页") "设置页有『音量键翻页』" "未找到『音量键翻页』"
-                    Assert-True ($texts -contains "远程源同步") "设置页有『远程源同步』" "未找到『远程源同步』"
-                    Assert-True ($texts -contains "自动同步源规则") "设置页有『自动同步源规则』" "未找到『自动同步源规则』"
-                    Assert-True ($texts -contains "立即同步") "设置页有『立即同步』" "未找到『立即同步』"
+                    # 远程源同步在源列表下方；阅读设置在更下方，均向下滚动查找。
+                    $remoteNode = Scroll-UntilText "远程源同步" 6
+                    if ($remoteNode) {
+                        $syncTexts = Get-UiTexts
+                        Assert-True ($syncTexts -contains "远程源同步") "设置页有『远程源同步』" "未找到『远程源同步』"
+                        Assert-True ($syncTexts -contains "自动同步源规则") "设置页有『自动同步源规则』" "未找到『自动同步源规则』"
+                        $syncNow = Scroll-UntilText "立即同步" 3
+                        Assert-True ($null -ne $syncNow) "设置页有『立即同步』" "未找到『立即同步』"
+                    } else {
+                        Add-Fail "设置页有『远程源同步』" "滚动 6 次仍未找到"
+                        Add-Fail "设置页有『自动同步源规则』" "滚动 6 次仍未找到"
+                        Add-Fail "设置页有『立即同步』" "滚动 6 次仍未找到"
+                    }
+                    # 「阅读方向」在「音量键翻页」上方，先找它再继续下滑。
+                    $dirNode = Scroll-UntilText "阅读方向" 8
+                    if ($dirNode) { Add-Pass "设置页有『阅读方向』" } else { Add-Fail "设置页有『阅读方向』" "滚动 8 次仍未找到『阅读方向』" }
+                    $volNode = Scroll-UntilText "音量键翻页" 4
+                    if ($volNode) { Add-Pass "设置页有『音量键翻页』" } else { Add-Fail "设置页有『音量键翻页』" "滚动 4 次仍未找到『音量键翻页』" }
                 }
 
                 # ---- 偏好默认值（仅全新安装）----
@@ -676,6 +748,13 @@ if ($WithEmulator) {
                     Add-Skip "远程源自动同步" "用户已关闭自动同步"
                 } else {
                     $statusMatch = [regex]::Match($prefsText, 'name="remote_last_sync_status">([^<]*)<')
+                    # 冷启动/清数据后同步是异步的，最多等 30s 让结果落盘。
+                    $syncDeadline = (Get-Date).AddSeconds(30)
+                    while (-not $statusMatch.Success -and $hasNetwork -and (Get-Date) -lt $syncDeadline) {
+                        Start-Sleep -Seconds 2
+                        $prefsText = Read-Prefs
+                        $statusMatch = [regex]::Match($prefsText, 'name="remote_last_sync_status">([^<]*)<')
+                    }
                     if ($statusMatch.Success -and $statusMatch.Groups[1].Value.Trim()) {
                         $status = $statusMatch.Groups[1].Value.Trim()
                         if ($status -match '^成功') { Add-Pass ("远程源自动同步：" + $status) }
@@ -699,9 +778,11 @@ if ($WithEmulator) {
 
                 # ---- 历史 / 音量键 / 进度 ----
                 Tap-Tab 2
+                Scroll-ToTop 3
                 $historyReady = Wait-UiPattern '(条阅读记录|还没有阅读记录)' 15
                 if (-not $historyReady) {
                     Add-Fail "进入历史页" "15s 内没看到历史标题"
+                    Write-Host ("  [debug] 当前界面: " + ((Get-UiTexts) -join " | ")) -ForegroundColor DarkGray
                 } else {
                     Add-Pass ("进入历史页：" + $historyReady.text)
                     if (([string]$historyReady.text) -match '还没有阅读记录') {
@@ -717,13 +798,20 @@ if ($WithEmulator) {
                             Add-Skip "阅读进度保存/恢复端到端" "历史行没有页码"
                         } else {
                             $null = Tap-Node $rowNode
-                            # 阅读器页码形如「12 / 62」；如未显示，点一下中间唤出界面
-                            $pageNode = Wait-UiPattern '^\s*\d+\s*/\s*\d+\s*$' 45
-                            if (-not $pageNode) {
-                                $size = Get-ScreenSize
-                                $null = Invoke-Adb @("shell", "input", "tap", [string][int]($size[0] / 2), [string][int]($size[1] / 2))
-                                $pageNode = Wait-UiPattern '^\s*\d+\s*/\s*\d+\s*$' 10
-                            }
+                            # 历史行先进入详情页，再点「继续阅读 / 开始阅读」进入阅读器。
+                            $continue = Wait-UiPattern '(继续阅读|开始阅读)' 25
+                            if (-not $continue) {
+                                Add-Skip "音量键翻页端到端" "详情页没有出现『继续阅读 / 开始阅读』"
+                                Add-Skip "阅读进度保存/恢复端到端" "无法进入阅读器"
+                            } else {
+                                $null = Tap-Node $continue
+                                # 阅读器页码形如「12 / 62」；如未显示，点一下中间唤出界面
+                                $pageNode = Wait-UiPattern '^\s*\d+\s*/\s*\d+\s*$' 45
+                                if (-not $pageNode) {
+                                    $size = Get-ScreenSize
+                                    $null = Invoke-Adb @("shell", "input", "tap", [string][int]($size[0] / 2), [string][int]($size[1] / 2))
+                                    $pageNode = Wait-UiPattern '^\s*\d+\s*/\s*\d+\s*$' 10
+                                }
                             if (-not $pageNode) {
                                 Add-Skip "音量键翻页端到端" "阅读器 45s 内没有加载出页码（网络/站点问题）"
                                 Add-Skip "阅读进度保存/恢复端到端" "阅读器未就绪"
@@ -756,13 +844,22 @@ if ($WithEmulator) {
                                     Add-Skip "阅读进度已落库" "读取 history.page 失败"
                                 }
 
-                                # 返回后重新打开，验证从保存页继续
+                                # 返回历史页（阅读器 -> 详情 -> 历史 tab），重新打开验证从保存页继续
                                 $null = Invoke-Adb @("shell", "input", "keyevent", "4")
-                                Start-Sleep -Seconds 2
-                                $rowAgain = Wait-UiPattern '第\s*\d+\s*/\s*\d+\s*页|第\s*\d+\s*页' 10
+                                Start-Sleep -Seconds 1
+                                Tap-Tab 2
+                                Scroll-ToTop 3
+                                Start-Sleep -Seconds 1
+                                $rowAgain = Wait-UiPattern '第\s*\d+\s*/\s*\d+\s*页|第\s*\d+\s*页' 12
                                 if ($rowAgain) {
                                     $null = Tap-Node $rowAgain
-                                    $resumeNode = Wait-UiPattern '^\s*\d+\s*/\s*\d+\s*$' 45
+                                    $continueAgain = Wait-UiPattern '(继续阅读|开始阅读)' 25
+                                    if (-not $continueAgain) {
+                                        Scroll-ToTop 4
+                                        $continueAgain = Wait-UiPattern '(继续阅读|开始阅读)' 10
+                                    }
+                                    if ($continueAgain) { $null = Tap-Node $continueAgain }
+                                    $resumeNode = Wait-UiPattern '^\s*\d+\s*/\s*\d+\s*$' 60
                                     if (-not $resumeNode) {
                                         $size = Get-ScreenSize
                                         $null = Invoke-Adb @("shell", "input", "tap", [string][int]($size[0] / 2), [string][int]($size[1] / 2))
@@ -773,10 +870,13 @@ if ($WithEmulator) {
                                         Assert-True ($resume -eq $after) ("阅读进度恢复：" + $resume + " 页") ("重新打开落在 " + $resume + " 页，期望 " + $after)
                                     } else {
                                         Add-Skip "阅读进度恢复" "重新打开后阅读器未就绪"
+                                        Write-Host ("  [debug] 恢复界面: " + ((Get-UiTexts) -join " | ")) -ForegroundColor DarkGray
                                     }
                                 } else {
                                     Add-Skip "阅读进度恢复" "返回历史页后找不到记录行"
+                                    Write-Host ("  [debug] 历史界面: " + ((Get-UiTexts) -join " | ")) -ForegroundColor DarkGray
                                 }
+                            }
                             }
                         }
                     }

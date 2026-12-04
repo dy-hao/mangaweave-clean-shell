@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import app.mangaweave.rule.RuleParser
 import app.mangaweave.rule.SitePresets
 
-class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", null, 9) {
+class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", null, 10) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -112,7 +112,10 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
                 builtin_key TEXT NOT NULL DEFAULT '',
                 origin TEXT NOT NULL DEFAULT 'user',
                 builtin_version INTEGER NOT NULL DEFAULT 0,
-                builtin_hash TEXT NOT NULL DEFAULT ''
+                builtin_hash TEXT NOT NULL DEFAULT '',
+                feed_key TEXT NOT NULL DEFAULT '',
+                feed_version INTEGER NOT NULL DEFAULT 0,
+                feed_hash TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent(),
         )
@@ -242,6 +245,23 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
             db.execSQL("ALTER TABLE source ADD COLUMN feed_key TEXT NOT NULL DEFAULT ''")
             db.execSQL("ALTER TABLE source ADD COLUMN feed_version INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE source ADD COLUMN feed_hash TEXT NOT NULL DEFAULT ''")
+        }
+        if (oldVersion < 10) {
+            // v9 的全新安装建表语句漏了 feed_* 三列（老库升级路径有），会导致启动读源时崩溃。
+            // 这里按列存在性补齐，既修复「v9 新装库」，也不影响已经升级过的 v9 老库。
+            val columns = mutableSetOf<String>()
+            db.rawQuery("PRAGMA table_info(source)", null).use { cursor ->
+                while (cursor.moveToNext()) columns.add(cursor.getString(1))
+            }
+            if ("feed_key" !in columns) {
+                db.execSQL("ALTER TABLE source ADD COLUMN feed_key TEXT NOT NULL DEFAULT ''")
+            }
+            if ("feed_version" !in columns) {
+                db.execSQL("ALTER TABLE source ADD COLUMN feed_version INTEGER NOT NULL DEFAULT 0")
+            }
+            if ("feed_hash" !in columns) {
+                db.execSQL("ALTER TABLE source ADD COLUMN feed_hash TEXT NOT NULL DEFAULT ''")
+            }
         }
     }
 }
