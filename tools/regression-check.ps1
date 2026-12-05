@@ -90,7 +90,7 @@ function Assert-True([bool]$condition, [string]$name, [string]$detail) {
 
 $nav = "app/src/main/java/app/mangaweave/ui/Nav.kt"
 $main = "app/src/main/java/app/mangaweave/MainActivity.kt"
-$splash = "app/src/main/java/app/mangaweave/ui/LaunchSplash.kt"
+$splash = "app/src/main/res/drawable/avd_splash.xml"
 $reader = "app/src/main/java/app/mangaweave/ui/screens/ReaderScreen.kt"
 $detail = "app/src/main/java/app/mangaweave/ui/screens/DetailScreen.kt"
 $library = "app/src/main/java/app/mangaweave/ui/screens/LibraryScreen.kt"
@@ -127,12 +127,13 @@ Assert-Contains $nav "background\(MaterialTheme\.colorScheme\.background\)" "Nav
 
 Assert-FileExists $main "MainActivity.kt 存在"
 Assert-Contains $main "installSplashScreen\(\)" "系统启动页已接管"
-Assert-Contains $main "LaunchSplashOverlay\(" "品牌启动层已挂载"
-Assert-Contains $main "setKeepOnScreenCondition" "首帧前保持启动页"
-Assert-Contains $main "if \(coldStart\)" "仅冷启动播放启动页"
-Assert-FileExists $splash "LaunchSplash.kt 存在"
-Assert-Contains $splash "fun LaunchSplashOverlay\(" "启动页 composable 存在"
-Assert-Contains $splash "pop\.animateTo\(" "启动页有品牌弹出动画"
+Assert-True (-not [regex]::IsMatch($main, "setKeepOnScreenCondition")) "启动页不等待本地数据" "不得设置 setKeepOnScreenCondition"
+Assert-True (-not [regex]::IsMatch($main, "view\.animate\(\)|EXIT_ANIM_MS")) "启动页无自定义退出动画" "不得延迟淡出或缩放"
+Assert-FileExists $splash "avd_splash.xml 存在"
+Assert-Contains $splash "animated-vector" "系统启动页使用 AnimatedVectorDrawable"
+Assert-Contains $splash "android:name=`"cat`"" "猫咪品牌标存在"
+Assert-Contains $splash "android:valueTo=`"0.7`"" "猫咪与圆底使用 70% 透明度"
+Assert-Contains $library "首次加载本地书架" "首份数据库快照前显示加载态"
 
 # ---------------------------------------------------------------------------
 # 2. 阅读器与音量键翻页
@@ -203,7 +204,8 @@ Assert-Contains $builtin "fun canonicalJson\(" "规则内容规范化比较存�
 Assert-Contains $builtin "fun hash\(" "规则指纹存在"
 Assert-Contains $builtin "fun normalizeDomain\(" "域名规范化存在"
 Assert-Contains $container "BuiltinSourceSeeder" "容器创建播种器"
-Assert-Contains $container "builtinSeeder\.seed\(\)" "启动即播种内置源"
+Assert-Contains $app "builtinSeeder\.seed\(\)" "启动时在 IO 协程播种内置源"
+Assert-Contains $app "startup\.seed\.start" "内置源播种有性能埋点"
 
 Assert-FileExists $feedsync "FeedSync.kt 存在"
 Assert-Contains $feedsync "class FeedSyncManager" "远程 feed 同步器存在"
@@ -262,8 +264,12 @@ Assert-Contains $discover "SearchGroupMode\.CATEGORY" "可按分类分组"
 Assert-Contains $discover "按源" "结果页有『按源』入口"
 Assert-Contains $discover "按分类" "结果页有『按分类』入口"
 Assert-Contains $discover "SourceFilterGroup\(" "源筛选分组存在"
-Assert-Contains $discover "`"直连`"" "源分组包含『直连』"
-Assert-Contains $discover "`"需要代理`"" "源分组包含『需要代理』"
+Assert-Contains $discover "`"直连`"" "线路分组包含『直连』"
+Assert-Contains $discover "`"需要代理`"" "线路分组包含『需要代理』"
+Assert-Contains $discover "`"直连失败`"" "线路分组包含『直连失败』"
+Assert-Contains $discover "`"待检测`"" "线路分组包含『待检测』"
+Assert-Contains $gateway "fun probeRoutes\(" "线路批量检测支持并发、进度与取消"
+Assert-Contains $gateway "it\.isSuccessful" "线路探测只把 2xx 视为可用"
 Assert-Contains $discover "我的源" "发现页有『我的源』列表"
 Assert-Contains $browse "最近搜索|recentSearch" "源内搜索支持最近搜索"
 Assert-Contains $discover "data class SearchSkip" "不支持搜索的源有独立模型"
@@ -286,9 +292,8 @@ Assert-Contains $library "libraryFlow" "书架 Flow 存在"
 Assert-Contains $library "searching" "书架支持搜索"
 Assert-Contains $library "filter" "书架支持『全部 / 在读』筛选"
 Assert-Contains $library "EmptyState\(" "空书架有引导"
-Assert-Contains $library "ShelfUpdate" "书架更新检查模型存在"
-Assert-Contains $library "checkWork\(" "书架会检查章节更新"
-Assert-Contains $library "syncChapters\(" "书架更新会同步章节"
+Assert-True (-not [regex]::IsMatch($library, "书架更新|ShelfUpdate|UpdateFooter|runBatch|checkWork")) "书架不再展示或自动检查更新模块" "发现已删除的更新模块残留"
+Assert-Contains $library "全部收藏" "书架保留全部收藏列表"
 Assert-Contains $nav "composable\(Routes\.LIBRARY\)" "书架已注册路由"
 Assert-Contains $nav "onOpenWork" "书架可打开作品"
 
@@ -364,6 +369,11 @@ if ($WithUnitTests) {
             New-Item -ItemType Directory -Path $workDir -Force | Out-Null
             Copy-Item -Recurse (Join-Path $root "source-rule") $workDir
             Remove-Item -Recurse -Force (Join-Path $workDir "source-rule/build") -ErrorAction SilentlyContinue
+            # 启动页/书架契约测试会读取 app 源码与资源；仅镜像 JVM 模块会让它们找不到项目根。
+            $appMirror = Join-Path $workDir "app"
+            New-Item -ItemType Directory -Path $appMirror -Force | Out-Null
+            Copy-Item (Join-Path $root "app/build.gradle.kts") $appMirror
+            Copy-Item -Recurse (Join-Path $root "app/src") $appMirror
             Copy-Item -Recurse (Join-Path $root "fixture") $workDir
             Copy-Item (Join-Path $root "build.gradle.kts") $workDir
             $props = Join-Path $root "gradle.properties"

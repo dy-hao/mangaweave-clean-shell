@@ -60,9 +60,7 @@ class AppContainer(context: Context) {
         preferences = preferences,
     )
 
-    init {
-        // 首次启动 / 覆盖安装后先把内置源补齐：同步执行，保证首帧就能看到，
-        // 且重复执行只做「认领 / 补缺 / 版本更新」，不会复制出第二条。
-        builtinSeeder.seed()
-    }
+    // 内置源补齐不再放在容器初始化里：它会打开数据库、读取并解析全部内置规则、计算指纹，
+    // 放在这里等于在 Application.onCreate 主线程同步做完整套 IO，是冷启动的主要阻塞点之一。
+    // 现在由 MangaWeaveApp 在 IO 线程上按顺序执行（见 MangaWeaveApp.onCreate）。
 }

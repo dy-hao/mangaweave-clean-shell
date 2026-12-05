@@ -18,18 +18,22 @@ import app.mangaweave.rule.RuleException
 import app.mangaweave.rule.SiteDef
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 源的线路实测结果：直连可用 / 仅系统代理可用 / 直连和代理都不通 / 未测。 */
 enum class SourceRoute(val key: String) {
@@ -62,6 +66,7 @@ class SourceGateway(
     private val imageClientCache = ConcurrentHashMap<String, OkHttpClient>()
     private val jarCache = ConcurrentHashMap<String, PrefsCookieJar>()
     private val versionCache = ConcurrentHashMap<String, String>()
+    private val probeLocks = ConcurrentHashMap<String, Mutex>()
     private val defaultClient by lazy { OkHttpFetcher.newClient() }
 
     /**
@@ -85,11 +90,24 @@ class SourceGateway(
 
     /** 线路实测结果落盘（sourceId → "direct|proxy|fail@时间戳"），重启后仍按实测分组。 */
     private val routePrefs = context.getSharedPreferences("source_routes", Context.MODE_PRIVATE)
-    private val _routes = MutableStateFlow(
-        routePrefs.all.entries.mapNotNull { entry ->
+    private val _routes = MutableStateFlow(loadRoutes())
+
+    /** 旧版本把「任意 HTTP 响应」都算直连；升级后一次清空，绝不沿用旧的错误结论。 */
+    private fun loadRoutes(): Map<String, String> {
+        val schema = routePrefs.getInt(KEY_ROUTE_SCHEMA, 0)
+        if (schema < ROUTE_SCHEMA_VERSION) {
+            routePrefs.edit()
+                .clear()
+                .putInt(KEY_ROUTE_SCHEMA, ROUTE_SCHEMA_VERSION)
+                .apply()
+            return emptyMap()
+        }
+        return routePrefs.all.entries.mapNotNull { entry ->
+            if (entry.key == KEY_ROUTE_SCHEMA) return@mapNotNull null
             (entry.value as? String)?.substringBefore('@')?.let { entry.key to it }
-        }.toMap(),
-    )
+        }.toMap()
+    }
+
     val routes: StateFlow<Map<String, String>> = _routes.asStateFlow()
 
     /** 规则版本（规则 JSON 的短哈希）：规则一变，旧的页地址缓存自动失效。 */
@@ -153,10 +171,6 @@ class SourceGateway(
 
     fun siteOf(sourceId: String): SiteDef? = parsed(sourceId)?.site
 
-    /** 规则里声明该源需要代理才能访问（只作为没测过时的兜底提示，不再直接决定分组）。 */
-    fun requiresProxy(sourceId: String): Boolean =
-        parsed(sourceId)?.site?.ext?.requiresProxy == true
-
     /** 最近一次实测线路；没测过返回 null。 */
     fun measuredRoute(sourceId: String): String? = _routes.value[sourceId]
 
@@ -164,46 +178,99 @@ class SourceGateway(
         routePrefs.getString(sourceId, null)?.substringAfter('@', "")?.toLongOrNull() ?: 0L
 
     /**
-     * 发现页分组口径：实测优先。
-     * 只有从未测过的源才回退到规则里的 requiresProxy，避免规则标记过期导致判错。
+     * 发现页分组口径：只认实测结果。
+     * 没测过的源一律 UNKNOWN，不再按规则里的 requiresProxy 猜成直连/代理，
+     * 否则会把「其实直连不通」的源错标成直连。
      */
-    fun routeOf(sourceId: String): SourceRoute = when (measuredRoute(sourceId)) {
-        SourceRoute.DIRECT.key -> SourceRoute.DIRECT
-        SourceRoute.PROXY.key -> SourceRoute.PROXY
-        SourceRoute.UNREACHABLE.key -> SourceRoute.UNREACHABLE
-        else -> if (requiresProxy(sourceId)) SourceRoute.PROXY else SourceRoute.DIRECT
-    }
+    fun routeOf(sourceId: String): SourceRoute =
+        SourceRoute.entries.firstOrNull { it.key == measuredRoute(sourceId) } ?: SourceRoute.UNKNOWN
 
     /**
-     * 实测一条源能不能直连：先不带代理请求首页，失败后再看系统是否配置了代理，
-     * 有代理才走代理复测。全程只发一次轻量 GET，不解析 DOM。
+     * 线路结果的保鲜期：直连过期快一些；已确认需代理/不可达的源不每轮重测，
+     * 避免批量检测反复打本来就直连不了的站。
      */
-    suspend fun probeRoute(sourceId: String, maxAgeMs: Long = ROUTE_TTL_MS): SourceRoute =
-        withContext(Dispatchers.IO) {
-            val measured = measuredRoute(sourceId)
-            if (measured != null && System.currentTimeMillis() - measuredRouteAt(sourceId) < maxAgeMs) {
-                return@withContext SourceRoute.entries.firstOrNull { it.key == measured } ?: SourceRoute.UNKNOWN
+    private fun routeTtl(measured: String?): Long = when (measured) {
+        SourceRoute.DIRECT.key -> DIRECT_TTL_MS
+        SourceRoute.PROXY.key, SourceRoute.UNREACHABLE.key -> STICKY_TTL_MS
+        else -> 0L
+    }
+
+    /** 该源是否需要重新探测（从未测过，或结果已过期）。 */
+    fun routeNeedsProbe(sourceId: String): Boolean {
+        val measured = measuredRoute(sourceId) ?: return true
+        val at = measuredRouteAt(sourceId)
+        return at <= 0L || System.currentTimeMillis() - at >= routeTtl(measured)
+    }
+
+    /** 同一源只允许一个探测在跑：自动补测与批量检测同时触发时合流。 */
+    private fun probeLock(sourceId: String): Mutex =
+        probeLocks.getOrPut(sourceId) { Mutex() }
+
+    /**
+     * 实测一条源能不能直连：先强制 NO_PROXY 请求首页，只有真正拿到 2xx
+     * 才算直连可用；失败后再看系统是否配置了代理，有代理才走代理复测。
+     * 探测失败绝不缓存成直连。
+     */
+    suspend fun probeRoute(sourceId: String, force: Boolean = false): SourceRoute =
+        probeLock(sourceId).withLock {
+            withContext(Dispatchers.IO) {
+                if (!force && !routeNeedsProbe(sourceId)) return@withContext routeOf(sourceId)
+                val site = parsed(sourceId)?.site
+                val url = concreteUrl(site?.indexUrl ?: site?.latestUrl, site?.domain)
+                    ?: return@withContext SourceRoute.UNKNOWN
+                val headers = site?.headers.orEmpty()
+                // 带上该源自己的 Cookie：部分站点对裸请求返回 403，但有挑战 Cookie 后能直连。
+                val direct = directProbeClient.newBuilder().cookieJar(jar(sourceId)).build()
+                val viaProxy = proxyProbeClient.newBuilder().cookieJar(jar(sourceId)).build()
+                val proxy = hasSystemProxy(url)
+                val route = when {
+                    ping(direct, url, headers) -> SourceRoute.DIRECT
+                    proxy && ping(viaProxy, url, headers) -> SourceRoute.PROXY
+                    else -> SourceRoute.UNREACHABLE
+                }
+                saveRoute(sourceId, route)
+                Log.i(TAG_ROUTE, "[route] source=$sourceId url=$url proxy=$proxy => ${route.key}")
+                route
             }
-            val site = parsed(sourceId)?.site
-            val url = concreteUrl(site?.indexUrl ?: site?.latestUrl, site?.domain)
-                ?: return@withContext SourceRoute.UNKNOWN
-            val headers = site?.headers.orEmpty()
-            val route = when {
-                ping(directProbeClient, url, headers) -> SourceRoute.DIRECT
-                hasSystemProxy(url) && ping(proxyProbeClient, url, headers) -> SourceRoute.PROXY
-                else -> SourceRoute.UNREACHABLE
-            }
-            saveRoute(sourceId, route)
-            Log.i(TAG_ROUTE, "[route] source=$sourceId url=$url proxy=${hasSystemProxy(url)} => ${route.key}")
-            route
         }
 
-    /** 批量补测（最多 3 并发）；已有新鲜结果的源会直接跳过。 */
-    suspend fun probeStaleRoutes(sourceIds: List<String>) = coroutineScope {
-        val gate = Semaphore(3)
+    /**
+     * 批量补测：调用方应只传未确认/过期的源；最多 3 并发，按完成数回调进度。
+     * 协程被取消后不再启动新探测，返回已完成的条数。
+     */
+    suspend fun probeRoutes(
+        sourceIds: List<String>,
+        concurrency: Int = 3,
+        onProgress: (done: Int, total: Int, id: String, route: SourceRoute?) -> Unit = { _, _, _, _ -> },
+    ): Int = coroutineScope {
+        val gate = Semaphore(concurrency.coerceAtLeast(1))
+        val done = AtomicInteger(0)
+        val total = sourceIds.size
         sourceIds.map { id ->
-            launch(Dispatchers.IO) { gate.withPermit { runCatching { probeRoute(id) } } }
+            launch(Dispatchers.IO) {
+                ensureActive()
+                gate.withPermit {
+                    ensureActive()
+                    // 取消要原样抛出：runCatching 会把 CancellationException 吞掉，
+                    // 导致「取消」后仍继续跑完剩余源。
+                    val route = try {
+                        probeRoute(id)
+                    } catch (c: kotlinx.coroutines.CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        null
+                    }
+                    ensureActive()
+                    onProgress(done.incrementAndGet(), total, id, route)
+                }
+            }
         }.joinAll()
+        done.get()
+    }
+
+    /** 进入发现页时的后台补测：只处理未确认/过期的线路。 */
+    suspend fun probeStaleRoutes(sourceIds: List<String>) {
+        probeRoutes(sourceIds.filter { routeNeedsProbe(it) })
     }
 
     private fun saveRoute(sourceId: String, route: SourceRoute) {
@@ -213,13 +280,13 @@ class SourceGateway(
         _routes.value = _routes.value + (sourceId to route.key)
     }
 
-    /** 任何 HTTP 响应都说明线路可达；403/429 是站点拦截，不是网络不通。 */
+    /** 只有 2xx 才算这条线路真的可用；403/5xx 之类一律视为探测失败。 */
     private fun ping(client: OkHttpClient, url: String, headers: Map<String, String>): Boolean =
         runCatching {
             val builder = Request.Builder().url(url)
             headers.forEach { (key, value) -> if (key.isNotBlank() && value.isNotBlank()) builder.header(key, value) }
             if (headers.keys.none { it.equals("user-agent", true) }) builder.header("user-agent", DEFAULT_UA)
-            client.newCall(builder.build()).execute().use { true }
+            client.newCall(builder.build()).execute().use { it.isSuccessful }
         }.getOrDefault(false)
 
     private fun hasSystemProxy(url: String): Boolean = runCatching {
@@ -498,8 +565,15 @@ class SourceGateway(
         private const val TAG_ROUTE = "MangaWeave/Route"
         private const val TAG_E2E = "MW_E2E"
 
-        /** 实测结果的保鲜期：3 小时内切回发现页不再重复探测。 */
-        private const val ROUTE_TTL_MS = 3 * 3600_000L
+        /** 直连结果的保鲜期：6 小时内切回发现页不重复探测。 */
+        private const val DIRECT_TTL_MS = 6 * 3600_000L
+
+        /** 已确认需代理/不可达的源：24 小时内不在批量检测里反复重测。 */
+        private const val STICKY_TTL_MS = 24 * 3600_000L
+
+        /** 线路结论口径版本：v1 是「任意响应算可达」，v2 起只认 2xx + NO_PROXY 实测。 */
+        private const val ROUTE_SCHEMA_VERSION = 2
+        private const val KEY_ROUTE_SCHEMA = "schema_version"
 
         fun originOf(url: String): String? = runCatching {
             // 去掉 {page:1}、{keyword:} 等模板占位符，否则 URI 解析失败会返回 null。

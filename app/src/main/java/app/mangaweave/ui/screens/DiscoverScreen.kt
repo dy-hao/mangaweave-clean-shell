@@ -35,6 +35,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -75,7 +76,9 @@ import app.mangaweave.ui.components.SubHeader
 import app.mangaweave.ui.components.relativeTime
 import app.mangaweave.ui.components.rememberApp
 import app.mangaweave.util.Perf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -92,6 +95,29 @@ private data class SearchGroup(val key: String, val title: String, val hits: Lis
 
 /** 本次搜索范围内不具备站内搜索的源；必须显式展示，不能让用户以为漏搜了。 */
 private data class SearchSkip(val source: SourceInfo, val reason: String)
+
+/**
+ * 发现页的线路分组，口径与实测结果一一对应：
+ * - 直连：强制不走代理、拿到 2xx；
+ * - 需要代理：直连失败，但系统代理实测可用；
+ * - 直连失败：直连和代理都不通（绝不并入「直连」）；
+ * - 待检测：从未测过。
+ */
+private enum class RouteBucket(val label: String) {
+    DIRECT("直连"),
+    PROXY("需要代理"),
+    FAILED("直连失败"),
+    UNKNOWN("待检测");
+
+    companion object {
+        fun of(route: SourceRoute): RouteBucket = when (route) {
+            SourceRoute.DIRECT -> DIRECT
+            SourceRoute.PROXY -> PROXY
+            SourceRoute.UNREACHABLE -> FAILED
+            SourceRoute.UNKNOWN -> UNKNOWN
+        }
+    }
+}
 
 internal data class SourceCardInfo(
     val source: SourceInfo,
@@ -166,7 +192,7 @@ fun DiscoverScreen(
     }
 
     var keyword by remember { mutableStateOf("") }
-    var selectedSource by remember { mutableStateOf<String?>(null) }
+    var selectedBucket by remember { mutableStateOf<RouteBucket?>(null) }
     var searching by remember { mutableStateOf(false) }
     var searched by remember { mutableStateOf(false) }
     var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
@@ -182,6 +208,9 @@ fun DiscoverScreen(
     var probingAll by remember { mutableStateOf(false) }
     var probeDone by remember { mutableIntStateOf(0) }
     var probeTotal by remember { mutableIntStateOf(0) }
+    var probeCancelled by remember { mutableStateOf(false) }
+    var probeGen by remember { mutableIntStateOf(0) }
+    var probeJob by remember { mutableStateOf<Job?>(null) }
     var groupMode by remember { mutableStateOf(SearchGroupMode.SOURCE) }
 
     // 源分组不是常驻顶栏：内容往下滑（看到更后面的条目）时收起，往上滑时展开。
@@ -212,42 +241,48 @@ fun DiscoverScreen(
         }
     }
 
-    // 结果分组与各源条数都由已返回的 hits 本地推导：切换「按源 / 按分类」
-    // 或按源筛选时不再发请求，也不会丢关键词。
-    val hitCounts = remember(hits) {
-        hits.groupingBy { it.source.id }.eachCount()
-    }
-    val visibleHits = remember(hits, selectedSource) {
-        if (selectedSource == null) hits else hits.filter { it.source.id == selectedSource }
-    }
-    // 线路分组只保留两档：直连可用 → 直连；直连不通（含代理实测可用、代理/直连都不通）
-    // → 需要代理。两条路都不通的源归入「需要代理」，因为本机未配代理时它们本来就走不了直连。
-    // 只有从没测过的源才回退到规则里的 requiresProxy。
+    // 线路由后台实测结果决定；没测过的一律显示「待检测」，不再猜测成直连。
     val routes by app.container.gateway.routes.collectAsStateWithLifecycle()
+    val routeBySource = remember(routes) {
+        routes.mapValues { (_, key) -> SourceRoute.entries.firstOrNull { it.key == key } ?: SourceRoute.UNKNOWN }
+    }
+    fun bucketOf(sourceId: String): RouteBucket =
+        RouteBucket.of(routeBySource[sourceId] ?: SourceRoute.UNKNOWN)
+
+    // 结果分组与筛选全部在本地推导：切换线路筛选不再发请求，也不会丢关键词。
+    val visibleHits = remember(hits, selectedBucket, routes) {
+        if (selectedBucket == null) hits else hits.filter { bucketOf(it.source.id) == selectedBucket }
+    }
     val proxyAccent = MaterialTheme.colorScheme.tertiary
-    val directAccent = MaterialTheme.colorScheme.onSurfaceVariant
-    val routeGroups = remember(sources, routes, proxyAccent, directAccent) {
-        val grouped = sources.groupBy { app.container.gateway.routeOf(it.id) }
+    val directAccent = Color(0xFF57D9A3)
+    val failedAccent = MaterialTheme.colorScheme.error
+    val unknownAccent = MaterialTheme.colorScheme.onSurfaceVariant
+    val sourceGroups = remember(sources, routes, directAccent, proxyAccent, failedAccent, unknownAccent) {
+        val grouped = sources.groupBy { RouteBucket.of(app.container.gateway.routeOf(it.id)) }
         listOf(
-            SourceFilterGroup(
-                "直连",
-                grouped[SourceRoute.DIRECT].orEmpty(),
-                directAccent,
-            ),
-            SourceFilterGroup(
-                "需要代理",
-                grouped[SourceRoute.PROXY].orEmpty() + grouped[SourceRoute.UNREACHABLE].orEmpty(),
-                proxyAccent,
-            ),
+            SourceFilterGroup("直连", RouteBucket.DIRECT, grouped[RouteBucket.DIRECT].orEmpty(), directAccent),
+            SourceFilterGroup("需要代理", RouteBucket.PROXY, grouped[RouteBucket.PROXY].orEmpty(), proxyAccent),
+            SourceFilterGroup("直连失败", RouteBucket.FAILED, grouped[RouteBucket.FAILED].orEmpty(), failedAccent),
+            SourceFilterGroup("待检测", RouteBucket.UNKNOWN, grouped[RouteBucket.UNKNOWN].orEmpty(), unknownAccent),
         )
     }
-    // 进入发现页后台补测线路：结果进 StateFlow，分组随实测自动纠正。
+    // 进入发现页后台补测线路：只测未确认/过期的源，结果进 StateFlow，分组随实测自动纠正。
+    // 先让首帧渲染完成再探测，避免低端机上首屏与 13 个网络探测抢主线程。
     LaunchedEffect(sources) {
-        if (sources.isNotEmpty()) app.container.gateway.probeStaleRoutes(sources.map { it.id })
+        if (sources.isNotEmpty()) {
+            delay(300)
+            app.container.gateway.probeStaleRoutes(sources.map { it.id })
+        }
     }
-    // 搜索前源胶囊同样要生效：直接筛选下方「我的源」列表，而不是只改高亮。
-    val visibleSourceCards = remember(sourceCards, selectedSource) {
-        if (selectedSource == null) sourceCards else sourceCards.filter { it.source.id == selectedSource }
+    // 线路筛选同时作用于「我的源」和搜索结果，两处口径一致。
+    val visibleSourceCards = remember(sourceCards, selectedBucket, routes) {
+        if (selectedBucket == null) sourceCards else sourceCards.filter { bucketOf(it.source.id) == selectedBucket }
+    }
+    // 源列表按线路分节：未筛选时展示全部线路，筛选时只保留选中的那一节。
+    val cardSections = remember(visibleSourceCards, selectedBucket, routes) {
+        val order = selectedBucket?.let { listOf(it) } ?: RouteBucket.entries.toList()
+        order.map { bucket -> bucket to visibleSourceCards.filter { bucketOf(it.source.id) == bucket } }
+            .filter { it.second.isNotEmpty() }
     }
     val searchGroups = remember(visibleHits, groupMode) {
         when (groupMode) {
@@ -318,33 +353,52 @@ fun DiscoverScreen(
         }
     }
 
-    /** 一键跑完整链路；逐源串行，避免同时打满多个站点。 */
+    /**
+     * 线路检测：只测未确认/过期的源，3 并发，进度可见，可随时取消。
+     * 已确认需要代理/不可达的源在保鲜期内不会重复探测。
+     */
     fun checkAllSources() {
         if (probingAll || checkingSources.isNotEmpty()) return
-        val targets = sources.filter { it.enabled }
+        val targets = sources.filter { it.enabled && app.container.gateway.routeNeedsProbe(it.id) }
         if (targets.isEmpty()) {
-            onToast("没有可检测的源")
+            onToast("线路都已确认，暂无需要重测的源")
             return
         }
-        scope.launch {
+        onToast("开始检测 ${targets.size} 个未确认/过期源（已确认的自动跳过）")
+        val gen = probeGen + 1
+        probeGen = gen
+        probeJob = scope.launch {
+            probeCancelled = false
             probingAll = true
             probeTotal = targets.size
             probeDone = 0
-            var ok = 0
-            var fail = 0
-            targets.forEach { source ->
-                runCatching { probeOne(source) }
-                    .onSuccess { ok++ }
-                    .onFailure {
-                        fail++
-                        Log.w("MW_E2E", "source=${source.id} name=${source.name} FAIL ${it.message}")
-                    }
-                probeDone++
-                sourceTick++
+            try {
+                app.container.gateway.probeRoutes(targets.map { it.id }, concurrency = 3) { done, _, _, _ ->
+                    // 只推进进度条；路线结果通过 routes StateFlow 驱动分组重算，
+                    // 不在每个源完成时触发一次卡片元数据查库，避免低端机检测时整页卡顿。
+                    if (gen == probeGen) probeDone = done
+                }
+                if (gen == probeGen) onToast("线路检测完成：${targets.size} 个源")
+            } catch (c: CancellationException) {
+                if (gen == probeGen && !probeCancelled) onToast("检测已中断")
+            } finally {
+                if (gen == probeGen) {
+                    probingAll = false
+                    probeJob = null
+                }
             }
-            probingAll = false
-            onToast("全部检测完成：通过 $ok / 失败 $fail")
         }
+    }
+
+    fun cancelCheckAll() {
+        // 立刻收起进度条，不等底层正在阻塞的请求返回（最多 12s 超时）。
+        if (!probingAll) return
+        probeCancelled = true
+        probingAll = false
+        probeGen++
+        onToast("已取消检测（$probeDone/$probeTotal）")
+        probeJob?.cancel()
+        probeJob = null
     }
 
     fun runSearch() {
@@ -459,7 +513,19 @@ fun DiscoverScreen(
         ) {
             AppSearchField(
                 value = keyword,
-                onValueChange = { keyword = it },
+                onValueChange = { value ->
+                    keyword = value
+                    // 清空关键词即回到源列表（Kotatsu 式浏览入口），不用退出页面重进。
+                    if (value.isBlank() && !searching) {
+                        searched = false
+                        hits = emptyList()
+                        failures = emptyList()
+                        skips = emptyList()
+                        searchedCount = 0
+                        targetCount = 0
+                        searchToken++
+                    }
+                },
                 placeholder = "搜索作品名 / 作者",
                 onSearch = { runSearch() },
                 modifier = Modifier.weight(1f),
@@ -484,7 +550,7 @@ fun DiscoverScreen(
                         .padding(start = 20.dp, end = 12.dp, top = 2.dp),
                 ) {
                     Text(
-                        "源筛选",
+                        "线路筛选",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -493,48 +559,92 @@ fun DiscoverScreen(
                         CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "检测 $probeDone/$probeTotal",
+                            "检测中 $probeDone/$probeTotal",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    // 「全部源」只是清除筛选，不属于线路分组，避免出现第三种标签。
-                    FilterChip(
-                        selected = selectedSource == null,
-                        onClick = { selectedSource = null },
-                        label = {
-                            Text(
-                                if (searched) "全部源 · ${hits.size}" else "全部源",
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                            )
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-                            selectedLabelColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        border = null,
-                    )
-                    TextButton(
-                        onClick = { checkAllSources() },
-                        enabled = !probingAll && checkingSources.isEmpty(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
-                        Text("检测全部", style = MaterialTheme.typography.labelMedium)
+                    if (probingAll) {
+                        TextButton(
+                            onClick = { cancelCheckAll() },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text("取消", style = MaterialTheme.typography.labelMedium)
+                        }
+                    } else {
+                        TextButton(
+                            onClick = { checkAllSources() },
+                            enabled = checkingSources.isEmpty(),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text("更新线路", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
-                // 两个独立区块：直连 / 需要代理。各自有标题和一行横向滚动的源胶囊，不混在一条里。
-                routeGroups.forEach { group ->
-                    SourceGroupRow(
-                        group = group,
-                        selectedSource = selectedSource,
-                        searched = searched,
-                        hitCounts = hitCounts,
-                        searchable = { app.container.gateway.supportsSearch(it) },
-                        onSelect = { selectedSource = it },
+                if (probingAll && probeTotal > 0) {
+                    LinearProgressIndicator(
+                        progress = { probeDone.toFloat() / probeTotal.toFloat() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .height(2.dp),
+                        strokeCap = androidx.compose.ui.graphics.StrokeCap.Round,
                     )
+                }
+                // 一条线路筛选：全部 / 直连 / 需要代理 / 直连失败 / 待检测。源本体只在下方列表出现一次。
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    item(key = "bucket-all") {
+                        FilterChip(
+                            selected = selectedBucket == null,
+                            onClick = { selectedBucket = null },
+                            label = {
+                                Text(
+                                    if (searched) "全部源 · ${hits.size}" else "全部源",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                )
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                selectedLabelColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            border = null,
+                        )
+                    }
+                    items(sourceGroups.filter { it.sources.isNotEmpty() }, key = { "bucket-${it.bucket.name}" }) { group ->
+                        val accent = when (group.bucket) {
+                            RouteBucket.DIRECT -> directAccent
+                            RouteBucket.PROXY -> proxyAccent
+                            RouteBucket.FAILED -> failedAccent
+                            RouteBucket.UNKNOWN -> unknownAccent
+                        }
+                        FilterChip(
+                            selected = selectedBucket == group.bucket,
+                            onClick = {
+                                selectedBucket = if (selectedBucket == group.bucket) null else group.bucket
+                            },
+                            label = {
+                                Text(
+                                    "${group.label} ${group.sources.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                )
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent.copy(alpha = 0.18f),
+                                selectedLabelColor = accent,
+                            ),
+                            border = null,
+                        )
+                    }
                 }
                 }
             }
@@ -555,27 +665,39 @@ fun DiscoverScreen(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp),
             ) {
                 item {
-                    val stats = if (selectedSource == null) {
-                        "按可用性排序"
+                    val stats = if (selectedBucket == null) {
+                        "按线路分组"
                     } else {
-                        "已筛选 · ${visibleSourceCards.size} 个"
+                        "${selectedBucket!!.label} · ${visibleSourceCards.size} 个"
                     }
                     SubHeader("我的源", stats)
                 }
-                items(visibleSourceCards, key = { "mine-${it.source.id}" }) { card ->
-                    SourceCardRow(
-                        card = card,
-                        checking = card.source.id in checkingSources,
-                        onClick = {
-                            app.container.sourceRepository.touchUsed(card.source.id)
-                            onBrowseSource(card.source.id, card.source.name)
-                        },
-                        onCheck = { checkSource(card.source) },
-                    )
+                cardSections.forEach { (bucket, cards) ->
+                    val accent = when (bucket) {
+                        RouteBucket.DIRECT -> directAccent
+                        RouteBucket.PROXY -> proxyAccent
+                        RouteBucket.FAILED -> failedAccent
+                        RouteBucket.UNKNOWN -> unknownAccent
+                    }
+                    item(key = "section-${bucket.name}") {
+                        RouteSectionHeader(bucket, cards.size, accent)
+                    }
+                    items(cards, key = { "mine-${it.source.id}" }) { card ->
+                        SourceCardRow(
+                            card = card,
+                            route = routeBySource[card.source.id] ?: SourceRoute.UNKNOWN,
+                            checking = card.source.id in checkingSources,
+                            onClick = {
+                                app.container.sourceRepository.touchUsed(card.source.id)
+                                onBrowseSource(card.source.id, card.source.name)
+                            },
+                            onCheck = { checkSource(card.source) },
+                        )
+                    }
                 }
                 item {
                     Text(
-                        "点开源浏览最新更新；异常源可点「检测」复查条目与章节解析。书架更新请在「书架」页查看。",
+                        "点源进入浏览；源内顶栏可搜索和切换分类。「更新线路」只测未确认/过期源，已确认的不会每轮重测。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -667,6 +789,14 @@ fun DiscoverScreen(
                             },
                         )
                     }
+                } else if (visibleHits.isEmpty() && !searching && selectedBucket != null) {
+                    item {
+                        EmptyState(
+                            icon = Icons.Rounded.Search,
+                            title = "「${selectedBucket!!.label}」下没有结果",
+                            body = "当前线路筛选下没有命中，点上方「全部源」查看其它线路的结果。",
+                        )
+                    }
                 }
                 searchGroups.forEach { group ->
                     item(key = "group-${groupMode.name}-${group.key}") {
@@ -749,12 +879,25 @@ fun DiscoverScreen(
 @Composable
 private fun SourceCardRow(
     card: SourceCardInfo,
+    route: SourceRoute,
     checking: Boolean,
     onClick: () -> Unit,
     onCheck: () -> Unit,
 ) {
     val source = card.source
     val accent = healthColor(source.health)
+    val routeLabel = when (route) {
+        SourceRoute.DIRECT -> "直连"
+        SourceRoute.PROXY -> "需要代理"
+        SourceRoute.UNREACHABLE -> "直连失败"
+        SourceRoute.UNKNOWN -> "待检测"
+    }
+    val routeColor = when (route) {
+        SourceRoute.DIRECT -> Color(0xFF57D9A3)
+        SourceRoute.PROXY -> MaterialTheme.colorScheme.tertiary
+        SourceRoute.UNREACHABLE -> MaterialTheme.colorScheme.error
+        SourceRoute.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     val statusText = when {
         !source.enabled -> "已停用，启用后可浏览"
         source.health == "ok" -> buildString {
@@ -763,7 +906,7 @@ private fun SourceCardRow(
         }
         source.health == "warn" -> "上次失败：${failureReason(source.lastError)}"
         source.health == "broken" -> "连续失败：${failureReason(source.lastError)}"
-        else -> "尚未验证，点「检测」确认条目与章节能否解析"
+        else -> "尚未验证，点「自检」确认条目与章节能否解析"
     }
     val statusColor = if (!source.enabled || source.health == "ok") {
         MaterialTheme.colorScheme.onSurfaceVariant
@@ -844,13 +987,29 @@ private fun SourceCardRow(
                 )
             }
             Spacer(Modifier.height(4.dp))
-            Text(
-                meta,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(routeColor),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    routeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = routeColor,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     statusText,
@@ -870,7 +1029,7 @@ private fun SourceCardRow(
                         if (checking) {
                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                         } else {
-                            Text("检测", style = MaterialTheme.typography.labelSmall)
+                            Text("自检", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -888,77 +1047,40 @@ private fun healthColor(health: String): Color = when (health) {
 
 private data class SourceFilterGroup(
     val label: String,
+    val bucket: RouteBucket,
     val sources: List<SourceInfo>,
     val accent: Color,
 )
 
-/**
- * 单个线路分组区块：上方独立标题（圆点 + 名称 + 数量），下方一行横向滚动的源胶囊。
- * 直连 / 需要代理各自独立成块，不再共用一条筛选条。
- */
+/** 源列表里的线路小节标题：圆点 + 名称 + 数量。 */
 @Composable
-private fun SourceGroupRow(
-    group: SourceFilterGroup,
-    selectedSource: String?,
-    searched: Boolean,
-    hitCounts: Map<String, Int>,
-    searchable: (String) -> Boolean,
-    onSelect: (String?) -> Unit,
-) {
-    if (group.sources.isEmpty()) return
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 20.dp),
-        ) {
-            Box(
-                Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(group.accent),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                group.label,
-                style = MaterialTheme.typography.labelMedium,
-                color = group.accent,
-                maxLines = 1,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                "${group.sources.size} 个",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items(group.sources, key = { "src-${it.id}" }) { source ->
-                val count = hitCounts[source.id] ?: 0
-                val canSearch = searchable(source.id)
-                val chipLabel = if (!searched) {
-                    source.name
-                } else {
-                    "${source.name} · " + if (canSearch) "$count" else "不支持"
-                }
-                FilterChip(
-                    selected = selectedSource == source.id,
-                    onClick = { onSelect(if (selectedSource == source.id) null else source.id) },
-                    label = { Text(chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    shape = RoundedCornerShape(999.dp),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = group.accent.copy(alpha = 0.18f),
-                        selectedLabelColor = group.accent,
-                    ),
-                    border = null,
-                )
-            }
-        }
+private fun RouteSectionHeader(bucket: RouteBucket, count: Int, accent: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 2.dp),
+    ) {
+        Box(
+            Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(accent),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            bucket.label,
+            style = MaterialTheme.typography.labelMedium,
+            color = accent,
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            "$count 个",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 

@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
  * unchanged 内容已是最新（可能只补齐了 feed 标识）
  * skipped   用户改过规则 / 本地版本更新 / 自建源规则不同，保持现状
  * failed    feed 条目本身不可用（规则缺失或无法解析）
+ * removed   feed 明确下线的源（removed 列表），客户端同步时一并删除
  */
 data class FeedSyncResult(
     val at: Long,
@@ -26,6 +27,7 @@ data class FeedSyncResult(
     val unchanged: Int = 0,
     val skipped: Int = 0,
     val failed: Int = 0,
+    val removed: Int = 0,
     val error: String? = null,
 ) {
     val ok: Boolean get() = error == null
@@ -34,8 +36,11 @@ data class FeedSyncResult(
     fun summary(): String = if (error != null) {
         "失败：$error"
     } else {
-        "成功：新增 $added / 更新 $updated / 已是最新 $unchanged" +
-            if (skipped > 0) " / 跳过 $skipped" else ""
+        buildString {
+            append("成功：新增 $added / 更新 $updated / 已是最新 $unchanged")
+            if (skipped > 0) append(" / 跳过 $skipped")
+            if (removed > 0) append(" / 移除 $removed")
+        }
     }
 }
 
@@ -49,7 +54,7 @@ data class FeedSyncResult(
  * - 按 feed_key → builtin_key → 规范化域名 → 名称 依次匹配，绝不产生重复行；
  * - 用户手动改过的规则（当前指纹与上次写入指纹不一致）不覆盖；
  * - 用户自建源只有内容完全一致时才「认领」为 feed 源，避免覆盖自定义规则；
- * - 从不删除本地已有的源。
+ * - 只删除 feed 的 removed 列表中明确下线、且未被用户修改的源。
  */
 class FeedSyncManager(
     context: Context,
@@ -69,6 +74,8 @@ class FeedSyncManager(
         val generatedAt: String = "",
         val pageUrl: String = "",
         val sources: List<Entry> = emptyList(),
+        /** 已下线的源 key：同步时从本地删除对应 feed 源（用户改过的规则不删）。 */
+        val removed: List<String> = emptyList(),
     )
 
     private data class Entry(
@@ -111,7 +118,7 @@ class FeedSyncManager(
             "MW_SYNC",
             "[$trigger] $prefix added=${result.added} updated=${result.updated} " +
                 "unchanged=${result.unchanged} skipped=${result.skipped} failed=${result.failed} " +
-                "error=${result.error.orEmpty()}",
+                "removed=${result.removed} error=${result.error.orEmpty()}",
         )
         result
     }
@@ -123,6 +130,7 @@ class FeedSyncManager(
         var unchanged = 0
         var skipped = 0
         var failed = 0
+        var removed = 0
         val changedIds = mutableListOf<String>()
 
         envelope.sources.forEach { item ->
@@ -200,6 +208,30 @@ class FeedSyncManager(
             changedIds += existing.id
         }
 
+        // 下线列表：只删除由 feed 管理、且规则没被用户改过的行。
+        // 本地也维护一份已知下线 key，避免旧客户端等到线上 feed 补 removed 才删除。
+        // 仍然出现在 sources 里的 key 不删（防止配置同时写了两处时误删）。
+        val presentKeys = envelope.sources.map { it.key.trim() }.toSet()
+        val retiredKeys = (envelope.removed + LOCAL_RETIRED_KEYS).map { it.trim() }.distinct()
+        retiredKeys.forEach { key ->
+            if (key.isEmpty() || key in presentKeys) return@forEach
+            val target = rows.firstOrNull {
+                it.feedKey == key ||
+                    it.id == FEED_ID_PREFIX + key ||
+                    it.id == LEGACY_FEED_ID_PREFIX + key
+            } ?: return@forEach
+            val editedByUser = target.feedHash.isNotBlank() &&
+                BuiltinSources.hash(target.ruleJson) != target.feedHash
+            if (editedByUser) {
+                skipped++
+                return@forEach
+            }
+            sources.delete(target.id)
+            rows.remove(target)
+            changedIds += target.id
+            removed++
+        }
+
         changedIds.forEach { gateway.invalidate(it) }
         return FeedSyncResult(
             at = at,
@@ -208,6 +240,7 @@ class FeedSyncManager(
             unchanged = unchanged,
             skipped = skipped,
             failed = failed,
+            removed = removed,
         )
     }
 
@@ -224,6 +257,10 @@ class FeedSyncManager(
 
     private companion object {
         const val FEED_ID_PREFIX = "feed:"
+        const val LEGACY_FEED_ID_PREFIX = "remote:"
         const val KEY_LAST_ATTEMPT = "last_attempt_at"
+
+        /** 已在所有渠道下线的源：即使线上 feed 暂时没补 removed，也从本地清掉。 */
+        val LOCAL_RETIRED_KEYS = listOf("dongman")
     }
 }
