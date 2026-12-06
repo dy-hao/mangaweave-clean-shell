@@ -15,6 +15,14 @@ data class Work(
     val lastReadAt: Long = 0,
     val entryCount: Int = 0,
     val progress: Progress? = null,
+    /** 未确认的新章节数（收藏更新角标）。 */
+    val newChapters: Int = 0,
+    /** 最近一次检测到更新的时间；0 表示还没检测到过。 */
+    val updateAt: Long = 0,
+    /** 最近一次检测到的新章节标题。 */
+    val updateLatestTitle: String = "",
+    /** 最近一次更新检测时间（无论成功失败）。 */
+    val updateCheckedAt: Long = 0,
 )
 
 /** 某作品在某个源上的一份副本。 */

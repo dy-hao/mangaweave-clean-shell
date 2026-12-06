@@ -112,7 +112,11 @@ fun SettingsScreen(
     val feedUrl by app.container.preferences.feedUrl.collectAsStateWithLifecycle()
     val lastSyncAt by app.container.preferences.lastSyncAt.collectAsStateWithLifecycle()
     val lastSyncStatus by app.container.preferences.lastSyncStatus.collectAsStateWithLifecycle()
+    val updatesEnabled by app.container.preferences.updatesEnabled.collectAsStateWithLifecycle()
+    val lastUpdateCheckAt by app.container.preferences.lastUpdateCheckAt.collectAsStateWithLifecycle()
+    val lastUpdateCheckStatus by app.container.preferences.lastUpdateCheckStatus.collectAsStateWithLifecycle()
     var syncing by remember { mutableStateOf(false) }
+    var checkingUpdates by remember { mutableStateOf(false) }
     val systemDark = isSystemInDarkTheme()
     var confirmClear by remember { mutableStateOf(false) }
     // 源较多时先只展示前几个，避免设置页被源列表占满、把外观/阅读推到很下面。
@@ -274,6 +278,53 @@ fun SettingsScreen(
                         subtitle = feedUrl,
                         trailingChevron = false,
                         onClick = { onToast("同步地址：$feedUrl") },
+                    )
+                }
+            }
+
+            item { SectionLabel("收藏更新", if (updatesEnabled) "已开启" else "已关闭") }
+            item {
+                GroupCard {
+                    SettingSwitchRow(
+                        icon = Icons.Rounded.CloudSync,
+                        title = "自动检测收藏更新",
+                        subtitle = if (updatesEnabled) {
+                            "书架可见时约 30 分钟一次；代理源由服务器代测，失败静默回退"
+                        } else {
+                            "已关闭；仍可用下面的「立即检测」手动检查"
+                        },
+                        checked = updatesEnabled,
+                        onCheckedChange = { app.container.preferences.setUpdatesEnabled(it) },
+                    )
+                    GroupDivider(startIndent = 16.dp)
+                    SettingRow(
+                        icon = Icons.Rounded.Sync,
+                        title = if (checkingUpdates) "正在检测…" else "立即检测收藏更新",
+                        subtitle = if (checkingUpdates) {
+                            "一条请求交给服务器，失败后才本地回退"
+                        } else {
+                            updateStatusText(lastUpdateCheckAt, lastUpdateCheckStatus)
+                        },
+                        trailingChevron = !checkingUpdates,
+                        onClick = {
+                            if (checkingUpdates) return@SettingRow
+                            checkingUpdates = true
+                            scope.launch {
+                                val report = withContext(Dispatchers.IO) {
+                                    app.container.updateChecker.checkIfDue(force = true)
+                                }
+                                checkingUpdates = false
+                                onToast(report?.summary() ?: "更新检测已有任务在运行")
+                            }
+                        },
+                    )
+                    GroupDivider(startIndent = 16.dp)
+                    SettingRow(
+                        icon = Icons.Rounded.Public,
+                        title = "更新检测服务",
+                        subtitle = app.container.updateChecker.serverUrl(),
+                        trailingChevron = false,
+                        onClick = { onToast("检测地址：${app.container.updateChecker.serverUrl()}") },
                     )
                 }
             }
@@ -469,6 +520,15 @@ private fun syncStatusText(lastAt: Long, status: String): String {
         "从未同步"
     }
     return if (status.isBlank()) "上次同步：$time" else "上次同步：$time · $status"
+}
+
+private fun updateStatusText(lastAt: Long, status: String): String {
+    val time = if (lastAt > 0) {
+        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(lastAt))
+    } else {
+        "从未检测"
+    }
+    return if (status.isBlank()) "上次检测：$time" else "上次检测：$time · $status"
 }
 
 /** 分组标题：位于每张卡片上方，颜色与主题色一致，和行标题形成两级层级。 */

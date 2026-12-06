@@ -37,7 +37,14 @@ class WorkRepository(
     fun listLibrary(): List<Work> {
         val items = mutableListOf<Work>()
         db.readableDatabase.rawQuery(
-            "SELECT * FROM work WHERE favorite=1 ORDER BY CASE WHEN last_read_at>0 THEN last_read_at ELSE updated_at END DESC",
+            "SELECT w.*, " +
+                "COALESCE(u.new_count,0) AS update_new_count, " +
+                "COALESCE(u.update_at,0) AS update_at, " +
+                "COALESCE(u.latest_title,'') AS update_latest_title, " +
+                "COALESCE(u.checked_at,0) AS update_checked_at " +
+                "FROM work w LEFT JOIN work_update u ON u.work_id=w.id " +
+                "WHERE w.favorite=1 " +
+                "ORDER BY CASE WHEN w.last_read_at>0 THEN w.last_read_at ELSE w.updated_at END DESC",
             null,
         ).use { c ->
             while (c.moveToNext()) items.add(readWork(c))
@@ -345,10 +352,12 @@ class WorkRepository(
     }
 
     fun setFavorite(workId: String, favorite: Boolean) {
-        db.writableDatabase.execSQL(
+        val dbw = db.writableDatabase
+        dbw.execSQL(
             "UPDATE work SET favorite=?, updated_at=? WHERE id=?",
             arrayOf(if (favorite) 1 else 0, System.currentTimeMillis(), workId),
         )
+        if (!favorite) dbw.delete("work_update", "work_id=?", arrayOf(workId))
         invalidate()
     }
 
@@ -377,6 +386,7 @@ class WorkRepository(
         try {
             dbw.delete("work_category", "work_id=?", arrayOf(workId))
             dbw.delete("work_progress", "work_id=?", arrayOf(workId))
+            dbw.delete("work_update", "work_id=?", arrayOf(workId))
             dbw.delete("work", "id=?", arrayOf(workId))
             dbw.setTransactionSuccessful()
         } finally {
@@ -462,6 +472,113 @@ class WorkRepository(
         )
     }
 
+    // ---------------- 收藏更新检测 ----------------
+
+    /**
+     * 一次取出所有收藏的「当前主副本 + 上次签名」。
+     * 书架可能有几百部，逐部查库会拖慢检测，这里固定 1 次查询。
+     */
+    fun updateCandidates(limit: Int = 300): List<UpdateCandidate> {
+        val items = mutableListOf<UpdateCandidate>()
+        db.readableDatabase.rawQuery(
+            """
+            SELECT w.id AS work_id, e.id AS entry_id, e.source_id, e.remote_url,
+                   COALESCE(s.feed_key,'') AS feed_key,
+                   COALESCE(s.builtin_key,'') AS builtin_key,
+                   (SELECT COUNT(*) FROM chapter c WHERE c.entry_id=e.id) AS local_count,
+                   u.entry_id AS u_entry_id, u.chapter_count AS u_chapter_count,
+                   u.latest_title AS u_latest_title, u.latest_url AS u_latest_url,
+                   u.published_at AS u_published_at, u.signature AS u_signature,
+                   u.rule_version AS u_rule_version, u.new_count AS u_new_count,
+                   u.checked_at AS u_checked_at, u.update_at AS u_update_at,
+                   u.via AS u_via, u.error AS u_error
+            FROM work w
+            JOIN source_entry e ON e.id = (
+                SELECT e2.id FROM source_entry e2
+                WHERE e2.work_id=w.id AND e2.deleted=0
+                ORDER BY e2.is_primary DESC, e2.id ASC LIMIT 1
+            )
+            LEFT JOIN source s ON s.id=e.source_id
+            LEFT JOIN work_update u ON u.work_id=w.id
+            WHERE w.favorite=1
+            ORDER BY CASE WHEN u.checked_at IS NULL OR u.checked_at=0 THEN 0 ELSE 1 END,
+                     COALESCE(u.checked_at,0) ASC,
+                     COALESCE(w.last_read_at,w.updated_at) DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(limit.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val entryId = c.long("entry_id")
+                val previous = if (c.longOr("u_entry_id") == entryId && entryId != 0L) {
+                    WorkUpdateRow(
+                        workId = c.str("work_id"),
+                        entryId = entryId,
+                        sourceKey = c.strOr("feed_key").ifBlank {
+                            c.strOr("builtin_key").ifBlank { normalizeSourceKey(c.str("source_id")) }
+                        },
+                        remoteUrl = c.str("remote_url"),
+                        chapterCount = c.intOr("u_chapter_count"),
+                        latestTitle = c.strOr("u_latest_title"),
+                        latestUrl = c.strOr("u_latest_url"),
+                        publishedAt = c.longOr("u_published_at"),
+                        signature = c.strOr("u_signature"),
+                        ruleVersion = c.longOr("u_rule_version"),
+                        newCount = c.intOr("u_new_count"),
+                        checkedAt = c.longOr("u_checked_at"),
+                        updateAt = c.longOr("u_update_at"),
+                        via = c.strOr("u_via"),
+                        error = c.strOr("u_error"),
+                    )
+                } else {
+                    null
+                }
+                items.add(
+                    UpdateCandidate(
+                        workId = c.str("work_id"),
+                        entryId = entryId,
+                        sourceId = c.str("source_id"),
+                        sourceKey = c.strOr("feed_key").ifBlank {
+                            c.strOr("builtin_key").ifBlank { normalizeSourceKey(c.str("source_id")) }
+                        },
+                        remoteUrl = c.str("remote_url"),
+                        localCount = c.intOr("local_count"),
+                        previous = previous,
+                    ),
+                )
+            }
+        }
+        return items
+    }
+
+    fun localChapterState(entryId: Long): LocalChapterState {
+        var count = 0
+        db.readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM chapter WHERE entry_id=?", arrayOf(entryId.toString()),
+        ).use { c -> if (c.moveToNext()) count = c.getInt(0) }
+        val titles = mutableListOf<String>()
+        val urls = mutableListOf<String>()
+        var latestNumber = 0.0
+        db.readableDatabase.rawQuery(
+            "SELECT title, remote_url, number FROM chapter WHERE entry_id=? " +
+                "ORDER BY number DESC, id DESC LIMIT 5",
+            arrayOf(entryId.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                titles.add(c.getString(0) ?: "")
+                urls.add(c.getString(1) ?: "")
+                if (latestNumber == 0.0) latestNumber = c.getDouble(2)
+            }
+        }
+        return LocalChapterState(
+            count = count,
+            latestTitle = titles.firstOrNull().orEmpty(),
+            latestUrl = urls.firstOrNull().orEmpty(),
+            latestUrls = urls,
+            latestNumber = latestNumber,
+        )
+    }
+
     // ---------------- row mappers ----------------
 
     private fun readWork(c: android.database.Cursor) = Work(
@@ -476,6 +593,10 @@ class WorkRepository(
         createdAt = c.long("created_at"),
         updatedAt = c.long("updated_at"),
         lastReadAt = c.long("last_read_at"),
+        newChapters = c.intOr("update_new_count"),
+        updateAt = c.longOr("update_at"),
+        updateLatestTitle = c.strOr("update_latest_title"),
+        updateCheckedAt = c.longOr("update_checked_at"),
     )
 
     private fun readEntry(c: android.database.Cursor) = SourceEntry(
@@ -517,6 +638,17 @@ class WorkRepository(
                 match.groupValues[1].toDoubleOrNull()?.let { return it }
             }
             return null
+        }
+
+        fun normalizeSourceKey(raw: String): String {
+            var key = raw.trim()
+            for (prefix in listOf("feed:", "builtin:", "remote:")) {
+                if (key.lowercase().startsWith(prefix)) {
+                    key = key.substring(prefix.length)
+                    break
+                }
+            }
+            return key
         }
 
         /** 站点的入口按钮文案不是章节：空链接或只有「开始阅读」这一类提示词。 */

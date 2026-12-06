@@ -862,9 +862,9 @@ private fun GridFooter(
 @Composable
 private fun BrowseCard(item: ListItem, sourceId: String, loading: Boolean, onClick: () -> Unit) {
     Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = !loading, onClick = onClick),
+        // 圆角只作用于封面图（CoverImage 内部裁剪），外层不能再 clip，
+        // 否则卡片底部圆角会把标题文字的左下角一起裁掉。
+        modifier = Modifier.clickable(enabled = !loading, onClick = onClick),
     ) {
         Box(
             modifier = Modifier

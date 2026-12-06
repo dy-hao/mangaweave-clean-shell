@@ -68,6 +68,17 @@ class PreferencesRepository(context: Context) {
     private val _lastSyncStatus = MutableStateFlow(prefs.getString(KEY_LAST_SYNC_STATUS, null).orEmpty())
     val lastSyncStatus: StateFlow<String> = _lastSyncStatus.asStateFlow()
 
+    /** 收藏更新检测：默认开启；只在书架可见时低频执行，不阻塞启动。 */
+    private val _updatesEnabled = MutableStateFlow(prefs.getBoolean(KEY_UPDATES_ENABLED, true))
+    val updatesEnabled: StateFlow<Boolean> = _updatesEnabled.asStateFlow()
+
+    private val _lastUpdateCheckAt = MutableStateFlow(prefs.getLong(KEY_LAST_UPDATE_CHECK_AT, 0L))
+    val lastUpdateCheckAt: StateFlow<Long> = _lastUpdateCheckAt.asStateFlow()
+
+    private val _lastUpdateCheckStatus =
+        MutableStateFlow(prefs.getString(KEY_LAST_UPDATE_CHECK_STATUS, null).orEmpty())
+    val lastUpdateCheckStatus: StateFlow<String> = _lastUpdateCheckStatus.asStateFlow()
+
     fun setChapterAscending(value: Boolean) {
         if (_chapterAscending.value == value) return
         prefs.edit().putBoolean(KEY_CHAPTER_ASCENDING, value).apply()
@@ -122,6 +133,24 @@ class PreferencesRepository(context: Context) {
         _lastSyncStatus.value = status
     }
 
+    fun setUpdatesEnabled(value: Boolean) {
+        if (_updatesEnabled.value == value) return
+        prefs.edit().putBoolean(KEY_UPDATES_ENABLED, value).apply()
+        _updatesEnabled.value = value
+    }
+
+    fun recordUpdateCheck(at: Long, status: String) {
+        prefs.edit()
+            .putLong(KEY_LAST_UPDATE_CHECK_AT, at)
+            .putString(KEY_LAST_UPDATE_CHECK_STATUS, status)
+            .apply()
+        _lastUpdateCheckAt.value = at
+        _lastUpdateCheckStatus.value = status
+    }
+
+    /** 由 feed 地址推导更新检测地址：同目录下的 updates。 */
+    fun updatesUrl(): String = updatesUrlFor(_feedUrl.value)
+
     /** 单源的最近搜索词，最新在前，最多 8 个。 */
     fun recentSearches(sourceId: String): List<String> =
         prefs.getString(KEY_RECENT_PREFIX + sourceId, null)
@@ -175,10 +204,23 @@ class PreferencesRepository(context: Context) {
         /** 自动同步的最小间隔（6 小时）。 */
         const val AUTO_SYNC_INTERVAL_MS = 6L * 60 * 60 * 1000
 
+        /** 收藏更新自动检测的最小间隔（30 分钟）。 */
+        const val UPDATE_CHECK_INTERVAL_MS = 30L * 60 * 1000
+
+        fun updatesUrlFor(feedUrl: String): String {
+            val clean = feedUrl.trim()
+            if (clean.isEmpty()) return ""
+            val slash = clean.lastIndexOf('/')
+            return if (slash > 0) clean.substring(0, slash) + "/updates" else clean
+        }
+
         private const val KEY_AUTO_SYNC_ENABLED = "remote_auto_sync_enabled"
         private const val KEY_FEED_URL = "remote_feed_url"
         private const val KEY_LAST_SYNC_AT = "remote_last_sync_at"
         private const val KEY_LAST_SYNC_STATUS = "remote_last_sync_status"
+        private const val KEY_UPDATES_ENABLED = "favorite_updates_enabled"
+        private const val KEY_LAST_UPDATE_CHECK_AT = "favorite_updates_last_check_at"
+        private const val KEY_LAST_UPDATE_CHECK_STATUS = "favorite_updates_last_check_status"
 
         private const val KEY_CHAPTER_ASCENDING = "chapter_ascending"
         const val KEY_DIRECTION = "reading_direction"

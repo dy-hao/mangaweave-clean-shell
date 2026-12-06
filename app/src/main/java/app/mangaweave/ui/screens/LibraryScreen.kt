@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.mangaweave.data.PreferencesRepository
 import app.mangaweave.data.Work
 import app.mangaweave.ui.components.CoverImage
 import app.mangaweave.ui.components.EmptyState
@@ -52,6 +53,8 @@ import app.mangaweave.ui.components.ScreenHeader
 import app.mangaweave.ui.components.ThinProgress
 import app.mangaweave.ui.components.rememberApp
 import app.mangaweave.util.Perf
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 @Composable
 fun LibraryScreen(
@@ -80,12 +83,27 @@ fun LibraryScreen(
         }
     }
 
+    // 收藏更新检测：等首帧和本地书架稳定后再跑，避免抢启动 IO；
+    // 页面离开即取消，30 分钟 TTL 由 UpdateChecker 再兜一层。
+    LaunchedEffect(Unit) {
+        delay(1500)
+        while (isActive) {
+            app.container.updateChecker.checkIfDue()
+            delay(PreferencesRepository.UPDATE_CHECK_INTERVAL_MS)
+        }
+    }
+
     val filtered = remember(works, query, filter) {
         works.filter { work ->
             (query.isBlank() || work.title.contains(query, ignoreCase = true) || work.author.contains(query, ignoreCase = true)) &&
-                (filter == 0 || work.progress != null)
+                when (filter) {
+                    1 -> work.progress != null
+                    2 -> work.newChapters > 0
+                    else -> true
+                }
         }
     }
+    val updateCount = works.count { it.newChapters > 0 }
 
     Column(
         modifier = Modifier
@@ -95,7 +113,10 @@ fun LibraryScreen(
     ) {
         ScreenHeader(
             title = "书架",
-            subtitle = "${works.size} 部收藏 · ${sources.size} 个源",
+            subtitle = buildString {
+                append("${works.size} 部收藏 · ${sources.size} 个源")
+                if (updateCount > 0) append(" · $updateCount 部有更新")
+            },
             actions = {
                 IconButton(onClick = { searching = !searching }) {
                     Icon(
@@ -127,7 +148,7 @@ fun LibraryScreen(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            listOf("全部", "在读").forEachIndexed { index, label ->
+            listOf("全部", "在读", "有更新").forEachIndexed { index, label ->
                 FilterChip(
                     selected = filter == index,
                     onClick = { filter = index },
@@ -231,9 +252,9 @@ fun LibraryScreen(
 @Composable
 private fun WorkCard(work: Work, sourceId: String?, onClick: () -> Unit) {
     Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+        // 圆角只作用于封面图（CoverImage 内部裁剪），外层不能再 clip，
+        // 否则卡片底部圆角会把标题/作者文字的底部一起裁掉。
+        modifier = Modifier.clickable(onClick = onClick),
     ) {
         Box(
             modifier = Modifier
@@ -246,6 +267,23 @@ private fun WorkCard(work: Work, sourceId: String?, onClick: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
                 badge = if (work.entryCount > 1) "${work.entryCount}源" else null,
             )
+            if (work.newChapters > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.error)
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        if (work.newChapters > 99) "99+" else "${work.newChapters}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onError,
+                    )
+                }
+            }
             val progress = work.progress
             if (progress != null) {
                 ThinProgress(
@@ -265,14 +303,22 @@ private fun WorkCard(work: Work, sourceId: String?, onClick: () -> Unit) {
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        val subtitle = work.progress?.chapterName?.takeIf { it.isNotBlank() }
-            ?: work.author.takeIf { it.isNotBlank() }
-            ?: "未读"
+        val subtitle = if (work.newChapters > 0) {
+            "更新 " + work.updateLatestTitle.ifBlank { "${work.newChapters} 章" }
+        } else {
+            work.progress?.chapterName?.takeIf { it.isNotBlank() }
+                ?: work.author.takeIf { it.isNotBlank() }
+                ?: "未读"
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 subtitle,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (work.newChapters > 0) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),

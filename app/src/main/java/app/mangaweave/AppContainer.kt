@@ -16,7 +16,9 @@ import app.mangaweave.data.PageCountAudit
 import app.mangaweave.data.PreferencesRepository
 import app.mangaweave.data.ProgressRepository
 import app.mangaweave.data.SourceRepository
+import app.mangaweave.data.UpdateChecker
 import app.mangaweave.data.WorkRepository
+import app.mangaweave.data.WorkUpdateRepository
 import app.mangaweave.net.ImageDiskCache
 import app.mangaweave.net.ImageLoader
 import app.mangaweave.net.SourceGateway
@@ -31,11 +33,19 @@ class AppContainer(context: Context) {
     val builtinSources = BuiltinSources(appContext)
     val builtinSeeder = BuiltinSourceSeeder(sourceRepository, builtinSources, preferences::builtinDismissedKeys)
     val workRepository = WorkRepository(db, sourceRepository)
+    val workUpdateRepository = WorkUpdateRepository(db)
     val progressRepository = ProgressRepository(db, workRepository)
     val historyRepository = HistoryRepository(db)
     val migrationRepository = MigrationRepository(db, workRepository, progressRepository)
     val pageCache = ChapterPageCache(appContext)
     val gateway = SourceGateway(appContext, sourceRepository, pageCache)
+    val updateChecker = UpdateChecker(
+        works = workRepository,
+        sources = sourceRepository,
+        gateway = gateway,
+        preferences = preferences,
+        updates = workUpdateRepository,
+    )
     /** 源内浏览的内存快照：从详情返回时恢复列表与滚动位置。 */
     val browseSessions = BrowseSessionStore()
     val refreshGuard = RefreshGuard()

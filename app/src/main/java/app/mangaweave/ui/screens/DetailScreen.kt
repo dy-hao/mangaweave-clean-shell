@@ -71,7 +71,9 @@ import app.mangaweave.ui.components.LoadingBlock
 import app.mangaweave.ui.components.Pill
 import app.mangaweave.ui.components.rememberApp
 import app.mangaweave.util.Perf
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -168,6 +170,16 @@ fun DetailScreen(
             loading = false
             Perf.since("detail.chapters.synced", syncStarted, "n=${chapters.size}")
         }
+    }
+
+    // 打开详情并看到本地章节即视为「已阅读更新」：清除书架角标，不改动检测基线。
+    LaunchedEffect(activeEntryId, chapters.size, work?.id) {
+        val workId = work?.id ?: return@LaunchedEffect
+        if (chapters.isEmpty()) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            app.container.workUpdateRepository.acknowledge(workId)
+        }
+        works.invalidate()
     }
 
     val progress = work?.let { works.progressOf(it.id) }

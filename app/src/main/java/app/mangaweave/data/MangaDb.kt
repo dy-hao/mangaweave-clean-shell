@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import app.mangaweave.rule.RuleParser
 import app.mangaweave.rule.SitePresets
 
-class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", null, 10) {
+class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", null, 11) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -162,6 +162,27 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
             )
             """.trimIndent(),
         )
+        db.execSQL(
+            """
+            CREATE TABLE work_update(
+                work_id TEXT PRIMARY KEY,
+                entry_id INTEGER NOT NULL DEFAULT 0,
+                source_key TEXT NOT NULL DEFAULT '',
+                remote_url TEXT NOT NULL DEFAULT '',
+                chapter_count INTEGER NOT NULL DEFAULT 0,
+                latest_title TEXT NOT NULL DEFAULT '',
+                latest_url TEXT NOT NULL DEFAULT '',
+                published_at INTEGER NOT NULL DEFAULT 0,
+                signature TEXT NOT NULL DEFAULT '',
+                rule_version INTEGER NOT NULL DEFAULT 0,
+                new_count INTEGER NOT NULL DEFAULT 0,
+                checked_at INTEGER NOT NULL DEFAULT 0,
+                update_at INTEGER NOT NULL DEFAULT 0,
+                via TEXT NOT NULL DEFAULT '',
+                error TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent(),
+        )
         db.execSQL("CREATE INDEX idx_entry_work ON source_entry(work_id)")
         db.execSQL("CREATE INDEX idx_chapter_entry ON chapter(entry_id)")
         db.execSQL("CREATE INDEX idx_history_time ON history(read_at DESC)")
@@ -262,6 +283,31 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
             if ("feed_hash" !in columns) {
                 db.execSQL("ALTER TABLE source ADD COLUMN feed_hash TEXT NOT NULL DEFAULT ''")
             }
+        }
+        if (oldVersion < 11) {
+            // 收藏更新检测：每个作品一行，记录服务器/本地最近一次看到的章节签名。
+            // 打开详情即视为「已读」，new_count 清零；旧库升级不预置数据。
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS work_update(
+                    work_id TEXT PRIMARY KEY,
+                    entry_id INTEGER NOT NULL DEFAULT 0,
+                    source_key TEXT NOT NULL DEFAULT '',
+                    remote_url TEXT NOT NULL DEFAULT '',
+                    chapter_count INTEGER NOT NULL DEFAULT 0,
+                    latest_title TEXT NOT NULL DEFAULT '',
+                    latest_url TEXT NOT NULL DEFAULT '',
+                    published_at INTEGER NOT NULL DEFAULT 0,
+                    signature TEXT NOT NULL DEFAULT '',
+                    rule_version INTEGER NOT NULL DEFAULT 0,
+                    new_count INTEGER NOT NULL DEFAULT 0,
+                    checked_at INTEGER NOT NULL DEFAULT 0,
+                    update_at INTEGER NOT NULL DEFAULT 0,
+                    via TEXT NOT NULL DEFAULT '',
+                    error TEXT NOT NULL DEFAULT ''
+                )
+                """.trimIndent(),
+            )
         }
     }
 }
