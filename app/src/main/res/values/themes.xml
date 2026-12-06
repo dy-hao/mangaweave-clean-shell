@@ -1,0 +1,89 @@
+﻿<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- 浅色：窗口底色与 Compose 主题 background 一致，避免启动页与首帧闪色 -->
+    <style name="Theme.MangaWeave" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F7F6FB</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <!-- 系统不再给导航栏盖一层对比度蒙层，底栏颜色才能真正铺到屏幕底部 -->
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
+    </style>
+
+    <!-- Android 12+ 系统启动页 + core-splashscreen 低版本回退（跟随系统深浅色） -->
+    <style name="Theme.MangaWeave.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#F7F6FB</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="windowSplashScreenAnimationDuration">500</item>
+        <!-- Android 12+ 由平台直接读取这两个属性；显式写 android: 版本，
+             确保系统把 avd_splash 当 AnimatedVectorDrawable 播放而不是静态帧。 -->
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="android:windowSplashScreenAnimationDuration">500</item>
+        <item name="android:windowSplashScreenBehavior" tools:targetApi="tiramisu">icon_preferred</item>
+        <item name="postSplashScreenTheme">@style/Theme.MangaWeave</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
+    </style>
+
+    <!-- 显式深浅色主题：App 内强制主题（与系统模式相反）时也使用同一套颜色，
+         不随 values-night 变化，保证启动页、窗口底色、Compose 首帧三者一致。 -->
+    <style name="Theme.MangaWeave.Light" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F7F6FB</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <!-- 系统不再给导航栏盖一层对比度蒙层，底栏颜色才能真正铺到屏幕底部 -->
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
+    </style>
+
+    <style name="Theme.MangaWeave.Dark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0E0D13</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <!-- 系统不再给导航栏盖一层对比度蒙层，底栏颜色才能真正铺到屏幕底部 -->
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
+    </style>
+
+    <style name="Theme.MangaWeave.Splash.Light" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#F7F6FB</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="windowSplashScreenAnimationDuration">500</item>
+        <!-- Android 12+ 由平台直接读取这两个属性；显式写 android: 版本，
+             确保系统把 avd_splash 当 AnimatedVectorDrawable 播放而不是静态帧。 -->
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="android:windowSplashScreenAnimationDuration">500</item>
+        <item name="android:windowSplashScreenBehavior" tools:targetApi="tiramisu">icon_preferred</item>
+        <item name="postSplashScreenTheme">@style/Theme.MangaWeave.Light</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
+    </style>
+
+    <style name="Theme.MangaWeave.Splash.Dark" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#0E0D13</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="windowSplashScreenAnimationDuration">500</item>
+        <!-- Android 12+ 由平台直接读取这两个属性；显式写 android: 版本，
+             确保系统把 avd_splash 当 AnimatedVectorDrawable 播放而不是静态帧。 -->
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="android:windowSplashScreenAnimationDuration">500</item>
+        <item name="android:windowSplashScreenBehavior" tools:targetApi="tiramisu">icon_preferred</item>
+        <item name="postSplashScreenTheme">@style/Theme.MangaWeave.Dark</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
+    </style>
+</resources>
