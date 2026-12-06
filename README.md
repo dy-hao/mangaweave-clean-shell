@@ -1,5 +1,7 @@
 # MangaWeave Clean Shell（喵漫·纯净壳）
 
+## 项目定位
+
 MangaWeave 是一个 Android 漫画阅读工具。`clean-shell` 是面向公开仓库的**无内容、无内置源、无自有服务端**分支：应用只提供规则解析、浏览、收藏、阅读与本地数据管理能力，不提供任何漫画、章节、图片、站点目录或规则订阅。
 
 > **这是纯工具，不含任何源。** 首次安装后源列表为空。你需要自行准备并导入规则，且只能访问你有权访问的内容。
@@ -105,7 +107,50 @@ targetSdk     = 35
 
 导入流程为「解析 → 预览字段与列表 → 保存并实际请求测试」。应用不会因为链接中带有 `d=` 就去下载额外的规则目录；分享码的内容就是规则 JSON 本身。
 
-**规则格式、选择器、占位符与本地调试方法见 [docs/SOURCE_RULE_FORMAT.md](docs/SOURCE_RULE_FORMAT.md)。**
+## 规则格式说明
+
+规则是一份 UTF-8 JSON，描述「从哪里请求、如何选择字段」，不包含漫画内容。最小结构：
+
+```json
+{
+  "schemaVersion": 1,
+  "site": {
+    "name": "我的源",
+    "domain": "example.com",
+    "indexUrl": "https://example.com/list-{page:1}.html",
+    "indexRule": {
+      "item":  { "selector": ".card" },
+      "title": { "selector": ".title", "function": "text" },
+      "cover": { "selector": "img", "function": "attr", "param": "data-src,src" },
+      "url":   { "selector": "a.title", "function": "attr", "param": "href" }
+    },
+    "detailRule": {
+      "title": { "selector": "h1", "function": "text" },
+      "chapterRule": {
+        "item":  { "selector": "#chapters li" },
+        "title": { "selector": "a", "function": "text" },
+        "url":   { "selector": "a", "function": "attr", "param": "href" }
+      }
+    },
+    "galleryRule": {
+      "item":  { "selector": "#reader img" },
+      "image": { "selector": "this", "function": "attr", "param": "data-src,src" }
+    }
+  }
+}
+```
+
+四段职责：
+
+1. `indexRule`：列表页 → 作品条目（标题、封面、详情链接）；
+2. `detailRule`：详情页 → 作品信息与 `chapterRule` 章节列表；
+3. `galleryRule`：章节页 → 图片地址，章内多页时配置 `chapterPageUrl` / `nextPage` / `totalPages`；
+4. `site`：名称、域名、入口、请求头、分类、搜索、镜像与扩展能力。
+
+选择器对象支持 CSS / JSONPath、函数链、属性回退、正则替换与 URL 占位符。完整字段、函数、占位符、分类/搜索/镜像/WebView 写法与排查方法见：
+
+- [docs/SOURCE_RULE_FORMAT.md](docs/SOURCE_RULE_FORMAT.md)
+- 配套工具包 <https://github.com/dy-hao/mangaweave-rule-kit>（含离线校验脚本与虚构演示站）
 
 ## 纯净壳移除了什么
 
