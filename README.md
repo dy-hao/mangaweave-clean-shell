@@ -4,6 +4,38 @@ MangaWeave 是一个 Android 漫画阅读工具。`clean-shell` 是面向公开�
 
 > **这是纯工具，不含任何源。** 首次安装后源列表为空。你需要自行准备并导入规则，且只能访问你有权访问的内容。
 
+配套的规则创作与校验工具包：<https://github.com/dy-hao/mangaweave-rule-kit>
+
+## 功能说明
+
+- **源管理**：导入、编辑、启停、健康状态与最近使用时间；同一规则重复导入会复用既有条目。
+- **浏览与搜索**：源内列表、最新更新、分类、站内搜索，以及跨源聚合搜索。
+- **书架与历史**：多源副本、收藏、阅读进度、历史记录、按标题/作者过滤。
+- **阅读器**：整页、双页、条漫三种模式；左右阅读方向；音量键翻页；前后章衔接；页面与图片本地缓存。
+- **换源**：把作品迁移到另一个源并保留进度，支持撤销。
+- **收藏更新检测**：纯本地运行，按用户已导入规则重新解析详情页，不依赖任何自有服务器。
+- **数据管理**：源规则、书架、进度与历史可导出/导入 JSON 备份。
+- **导入方式**：本地 JSON 文件、规则 URL、分享码、二维码、深链粘贴、原始 JSON，以及普通站点 URL 的启发式草稿。
+- **不兼容 Tachiyomi/Mihon 扩展 APK**，也不提供规则市场或订阅。
+
+## 目录结构
+
+```text
+mangaweave-src/
+├── app/                    Android 应用（Compose UI、数据层、网络层）
+├── source-rule/            规则解析与执行引擎（纯 JVM，可单测）
+├── docs/
+│   ├── SOURCE_RULE_FORMAT.md   规则格式、选择器、占位符说明
+│   └── validation/             模拟器验证截图
+├── fixture/                仅用于测试的虚构本地演示站
+├── gradle/                 Gradle Wrapper
+├── README.md
+├── LICENSE                 GPL-3.0 全文
+└── NOTICE                  第三方来源与“不含源”说明
+```
+
+`app/src/main/assets/` 下不存在任何内置源规则；`fixture/` 不会被打包进 APK。
+
 ## 快速开始
 
 ### 环境要求
@@ -144,6 +176,44 @@ python .\fixture\serve.py
 ```
 
 演示图片和本地验证规则不属于产品内容，也不是推荐源。
+
+## 常见问题
+
+**为什么安装后没有任何源？**
+这是纯净壳的设计。仓库不内置、不订阅、不下载任何源规则；请按「导入你自己的规则」自行导入。
+
+**导入规则后列表是 0 条？**
+先确认规则本身的 URL 可访问、站点结构没有变化，再用工具包里的 `validate_rule.py` 和样本 HTML 检查选择器。应用只负责执行规则，不会替站点修复结构。
+
+**手机/模拟器打不开本地演示站？**
+演示规则默认使用 `127.0.0.1`。模拟器访问宿主机要用 `10.0.2.2`；真机要用电脑的局域网 IP，并确保同一网络、防火墙放行端口。
+
+**能安装 Tachiyomi/Mihon 的扩展吗？**
+不能。本项目使用 JSON 站点规则，不加载 Tachiyomi 扩展 APK。
+
+**能和自用版同时安装吗？**
+可以。纯净壳的 `applicationId` 是 `app.mangaweave.clean`，与 `app.mangaweave` 数据独立。
+
+**Release 里的 APK 能直接升级以后版本吗？**
+Release APK 使用 Android debug 签名，仅用于测试。正式分发请用自己的 release keystore 重新签名；更换签名后不能直接覆盖升级。
+
+**为什么测试在某些 Windows 路径下报 `ClassNotFoundException`？**
+这是 Gradle/JUnit 测试 worker 对非 ASCII 路径的兼容问题。把源码复制到纯 ASCII 路径（如 `C:\mw-clean-test`）即可，APK 构建不受影响。
+
+**怎么备份数据？**
+设置 → 数据 → 导出备份，会生成包含源规则、书架、进度与历史的 JSON。卸载应用前请先导出。
+
+## 贡献方式
+
+欢迎提交 bug 修复、文档改进、性能优化和通用能力增强。提交前请：
+
+1. 确认改动不包含真实站点规则、内容、账号 Cookie、token、分享码、feed 地址或私有服务器地址；
+2. 不提交 APK、构建产物、keystore、`local.properties` 或个人路径；
+3. 运行 `.\gradlew.bat :source-rule:test :app:testDebugUnitTest`，确保测试通过；
+4. 使用约定式提交信息，例如 `fix: handle empty chapter list`、`docs: clarify rule import`；
+5. 在 PR 中说明改动动机、验证方式和影响范围。
+
+本仓库不接受“源目录”“规则合集”或内容抓取相关的 PR；这类内容请留在使用者本地。提交即表示同意按 GPL-3.0 授权你的贡献。
 
 ## 许可证与版权
 
