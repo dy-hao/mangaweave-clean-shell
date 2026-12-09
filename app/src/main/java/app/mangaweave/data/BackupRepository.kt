@@ -27,7 +27,10 @@ class BackupRepository(
     fun exportJson(): String {
         val payload = BackupPayload(
             exportedAt = System.currentTimeMillis(),
-            sources = sources.list(),
+            // 验证 Cookie 是会话凭证：备份可以带走规则与书库，但不应泄露 cf_clearance。
+            sources = sources.list().map {
+                it.copy(verifyState = "none", verifyAt = 0, verifyUa = "", verifyCookie = "")
+            },
             works = rawWorks(),
             entries = rawEntries(),
             progress = rawProgress(),
@@ -62,6 +65,11 @@ class BackupRepository(
                         put("last_check_at", it.lastCheckAt)
                         put("last_error", it.lastError)
                         put("created_at", it.createdAt)
+                        // 旧备份可能含会话 Cookie；导入时一律不恢复凭证，要求重新人工验证。
+                        put("verify_state", "none")
+                        put("verify_at", 0)
+                        put("verify_ua", "")
+                        put("verify_cookie", "")
                     },
                     android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
                 )

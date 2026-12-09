@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.mangaweave.data.PreferencesRepository
 import app.mangaweave.data.Work
+import app.mangaweave.data.WorkDownloadSummary
 import app.mangaweave.ui.components.CoverImage
 import app.mangaweave.ui.components.EmptyState
 import app.mangaweave.ui.components.ScreenHeader
@@ -62,15 +63,22 @@ fun LibraryScreen(
     onDiscover: () -> Unit,
     onToast: (String) -> Unit,
     onLocalReady: () -> Unit = {},
+    openUpdatesRequest: Long = 0,
 ) {
     val app = rememberApp()
     // null = 本地数据库还没发出第一份快照；此时不渲染「0 部收藏」，启动页继续停留。
     val worksState by app.container.workRepository.libraryFlow.collectAsStateWithLifecycle(initialValue = null)
     val works = worksState.orEmpty()
     val sources by app.container.sourceRepository.sourcesFlow.collectAsStateWithLifecycle()
+    val downloadSummaries by app.container.downloads.workSummaryFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf(0) }
+
+    // 点击更新通知进入：定位到「有更新」筛选。
+    LaunchedEffect(openUpdatesRequest) {
+        if (openUpdatesRequest > 0) filter = 2
+    }
 
     var readyMarked by remember { mutableStateOf(false) }
     LaunchedEffect(worksState) {
@@ -126,7 +134,7 @@ fun LibraryScreen(
                     )
                 }
                 IconButton(onClick = onDiscover) {
-                    Icon(Icons.Rounded.Add, contentDescription = "导入源规则", tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Rounded.Add, contentDescription = "添加源", tint = MaterialTheme.colorScheme.primary)
                 }
             },
         )
@@ -184,8 +192,8 @@ fun LibraryScreen(
             EmptyState(
                 icon = Icons.Rounded.AutoStories,
                 title = "书架还是空的",
-                body = "纯净版不内置任何源。请先导入你自己准备的规则：本地 JSON 文件、规则 URL、分享码或二维码；浏览并收藏后，作品会出现在这里。",
-                actionLabel = "导入第一个源",
+                body = "应用不提供任何站点规则或内容。自行导入规则并添加源后，收藏的作品会出现在这里。",
+                actionLabel = "添加第一个源",
                 onAction = onDiscover,
             )
         } else {
@@ -233,6 +241,7 @@ fun LibraryScreen(
                                     WorkCard(
                                         work = work,
                                         sourceId = sourceId,
+                                        download = downloadSummaries[work.id],
                                         onClick = {
                                             val entryId = app.container.workRepository.primaryEntryId(work.id)
                                             if (entryId != null) onOpenWork(entryId) else onToast("该作品没有可用的源")
@@ -250,7 +259,12 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun WorkCard(work: Work, sourceId: String?, onClick: () -> Unit) {
+private fun WorkCard(
+    work: Work,
+    sourceId: String?,
+    download: WorkDownloadSummary?,
+    onClick: () -> Unit,
+) {
     Column(
         // 圆角只作用于封面图（CoverImage 内部裁剪），外层不能再 clip，
         // 否则卡片底部圆角会把标题/作者文字的底部一起裁掉。
@@ -281,6 +295,28 @@ private fun WorkCard(work: Work, sourceId: String?, onClick: () -> Unit) {
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onError,
+                    )
+                }
+            }
+            if (download != null && (download.completed > 0 || download.pending > 0 || download.failed > 0)) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.88f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        when {
+                            download.pending > 0 && download.totalPages > 0 -> "下载 ${download.percent}%"
+                            download.pending > 0 -> "下载中"
+                            download.completed > 0 -> "离线 ${download.completed}"
+                            else -> "下载失败"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimary,
                     )
                 }
             }

@@ -4,6 +4,7 @@ import android.content.Context
 import app.mangaweave.data.BackupRepository
 import app.mangaweave.data.BrowseSessionStore
 import app.mangaweave.data.ChapterPageCache
+import app.mangaweave.data.DownloadRepository
 import app.mangaweave.data.HistoryRepository
 import app.mangaweave.data.RefreshGuard
 import app.mangaweave.data.MangaDb
@@ -19,10 +20,17 @@ import app.mangaweave.data.WorkUpdateRepository
 import app.mangaweave.net.ImageDiskCache
 import app.mangaweave.net.ImageLoader
 import app.mangaweave.net.SourceGateway
+import app.mangaweave.download.DownloadController
+import app.mangaweave.notify.UpdateNotifier
 
 /** 手写依赖容器：不引入 Hilt/KSP，降低构建风险。 */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
+
+    init {
+        // 旧版本的「线路检测」结果只服务于已移除的线路筛选，升级后一次性清掉。
+        appContext.getSharedPreferences("source_routes", Context.MODE_PRIVATE).edit().clear().apply()
+    }
 
     val db: MangaDb = MangaDb(appContext)
     val preferences = PreferencesRepository(appContext)
@@ -33,7 +41,7 @@ class AppContainer(context: Context) {
     val historyRepository = HistoryRepository(db)
     val migrationRepository = MigrationRepository(db, workRepository, progressRepository)
     val pageCache = ChapterPageCache(appContext)
-    val gateway = SourceGateway(appContext, sourceRepository, pageCache)
+    val gateway = SourceGateway(appContext, sourceRepository, pageCache, workRepository)
     val updateChecker = UpdateChecker(
         works = workRepository,
         sources = sourceRepository,
@@ -41,11 +49,15 @@ class AppContainer(context: Context) {
         preferences = preferences,
         updates = workUpdateRepository,
     )
+    /** 收藏更新通知：PostNotification 统一走这里，WorkManager 后台任务与前台共用。 */
+    val updateNotifier = UpdateNotifier(appContext)
     /** 源内浏览的内存快照：从详情返回时恢复列表与滚动位置。 */
     val browseSessions = BrowseSessionStore()
     val refreshGuard = RefreshGuard()
     val imageDiskCache = ImageDiskCache(appContext.filesDir)
     val imageLoader = ImageLoader(gateway, appContext, imageDiskCache)
+    val downloads = DownloadRepository(appContext, db)
+    val downloadController = DownloadController(downloads, workRepository, imageLoader, gateway)
     val migrationManager = MigrationManager(
         sources = sourceRepository,
         works = workRepository,

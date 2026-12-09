@@ -1,5 +1,10 @@
 package app.mangaweave.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,11 +31,18 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,10 +73,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.core.content.ContextCompat
 import app.mangaweave.data.Chapter
+import app.mangaweave.data.DownloadState
+import app.mangaweave.data.DownloadStatus
 import app.mangaweave.data.SourceEntry
 import app.mangaweave.data.Work
 import app.mangaweave.data.WorkRepository
+import app.mangaweave.download.ChapterDownloadService
 import app.mangaweave.rule.DetailItem
 import app.mangaweave.ui.components.CoverImage
 import app.mangaweave.ui.components.ErrorCard
@@ -88,6 +105,49 @@ fun DetailScreen(
     val app = rememberApp()
     val works = app.container.workRepository
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val downloads = app.container.downloads
+    val downloadStates by downloads.statesFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val downloadPaused by downloads.pausedFlow.collectAsStateWithLifecycle()
+    var confirmDeleteDownloads by remember { mutableStateOf(false) }
+
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        onToast(if (granted) "已开启下载通知" else "未授予通知权限，下载仍会继续")
+    }
+
+    fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    fun enqueueDownload(entry: SourceEntry, items: List<Chapter>) {
+        if (items.isEmpty()) return
+        requestNotificationPermission()
+        scope.launch {
+            val added = withContext(Dispatchers.IO) { downloads.enqueue(entry, items) }
+            if (added > 0) {
+                ChapterDownloadService.start(context)
+                onToast("已加入下载队列：$added 章")
+            } else {
+                onToast("所选章节已下载或已在队列中")
+            }
+        }
+    }
+
+    fun removeChapterDownload(chapterId: Long) {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                app.container.downloadController.cancelChapterAndDelete(chapterId)
+            }
+            onToast("已删除本章下载")
+        }
+    }
 
     var activeEntryId by remember(entryId) { mutableStateOf(entryId) }
     var tick by remember { mutableIntStateOf(0) }
@@ -99,6 +159,21 @@ fun DetailScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var descriptionExpanded by remember { mutableStateOf(false) }
     var forceRefresh by remember { mutableIntStateOf(0) }
+
+    // 从验证页成功返回后：即使原来的详情请求已经失败结束，也自动重新加载一次。
+    LaunchedEffect(entryId) {
+        var first = true
+        app.container.gateway.verification.version.collect {
+            if (first) {
+                first = false
+                return@collect
+            }
+            val sourceId = works.entryById(activeEntryId)?.sourceId ?: return@collect
+            if (app.container.gateway.verificationState(sourceId).verified) {
+                forceRefresh++
+            }
+        }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     // navigation-compose 的每个 destination 都是独立 LifecycleOwner：进入详情页时会立刻
@@ -184,6 +259,12 @@ fun DetailScreen(
 
     val progress = work?.let { works.progressOf(it.id) }
     val currentEntry = entries.firstOrNull { it.id == activeEntryId }
+    val workDownloads = work?.id?.let { id -> downloadStates.values.filter { it.workId == id } }.orEmpty()
+    val offlineCount = workDownloads.count { it.status == DownloadStatus.COMPLETED }
+    val failedDownloads = workDownloads.count { it.status == DownloadStatus.FAILED }
+    val activeDownloads = workDownloads.filter { it.pending }
+    val activeDone = activeDownloads.sumOf { it.done }
+    val activeTotal = activeDownloads.sumOf { it.total }
     val chapterAscending by app.container.preferences.chapterAscending.collectAsStateWithLifecycle()
     val orderedChapters = remember(chapters, chapterAscending) {
         if (chapterAscending) chapters.sortedBy { it.number } else chapters.sortedByDescending { it.number }
@@ -474,6 +555,61 @@ fun DetailScreen(
                 }
             }
 
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        when {
+                            activeDownloads.isNotEmpty() && activeTotal > 0 ->
+                                "下载中 $activeDone/$activeTotal 页 · 已离线 $offlineCount 章"
+                            activeDownloads.isNotEmpty() -> "下载中 · 已离线 $offlineCount 章"
+                            offlineCount > 0 -> "已离线 $offlineCount 章"
+                            failedDownloads > 0 -> "$failedDownloads 章下载失败"
+                            else -> "下载后可断网阅读"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when {
+                            failedDownloads > 0 && activeDownloads.isEmpty() -> MaterialTheme.colorScheme.error
+                            offlineCount > 0 -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (downloadPaused && activeDownloads.isNotEmpty()) {
+                        Text(
+                            "已暂停",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(
+                        onClick = { currentEntry?.let { enqueueDownload(it, chapters) } },
+                        enabled = chapters.isNotEmpty(),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text("下载全部", style = MaterialTheme.typography.labelLarge)
+                    }
+                    if (workDownloads.isNotEmpty()) {
+                        TextButton(
+                            onClick = { confirmDeleteDownloads = true },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(2.dp))
+                            Text("删除下载", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+
             if (error != null && chapters.isNotEmpty()) {
                 item {
                     Row(
@@ -508,10 +644,13 @@ fun DetailScreen(
                 items(orderedChapters, key = { it.id }) { chapter ->
                     ChapterRow(
                         chapter = chapter,
+                        download = workDownloads.firstOrNull { it.chapterId == chapter.id },
                         onClick = {
                             val page = if (progress?.chapterId == chapter.id) progress.page else chapter.lastPage
                             onRead(activeEntryId, chapter.id, page)
                         },
+                        onDownload = { currentEntry?.let { enqueueDownload(it, listOf(chapter)) } },
+                        onDelete = { removeChapterDownload(chapter.id) },
                     )
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outlineVariant,
@@ -523,10 +662,41 @@ fun DetailScreen(
             item { Spacer(Modifier.height(30.dp)) }
         }
     }
+
+    if (confirmDeleteDownloads) {
+        val workId = work?.id
+        AlertDialog(
+            onDismissRequest = { confirmDeleteDownloads = false },
+            title = { Text("删除本作品全部下载？") },
+            text = { Text("将删除 ${workDownloads.size} 章的离线图片，不影响阅读进度与书架。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteDownloads = false
+                    if (workId != null) {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                app.container.downloadController.cancelWorkAndDelete(workId)
+                            }
+                            onToast("已删除本作品下载")
+                        }
+                    }
+                }) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteDownloads = false }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @Composable
-private fun ChapterRow(chapter: Chapter, onClick: () -> Unit) {
+private fun ChapterRow(
+    chapter: Chapter,
+    download: DownloadState?,
+    onClick: () -> Unit,
+    onDownload: () -> Unit,
+    onDelete: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -551,14 +721,44 @@ private fun ChapterRow(chapter: Chapter, onClick: () -> Unit) {
             )
         }
         Spacer(Modifier.width(12.dp))
-        Text(
-            chapter.title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (chapter.read) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                chapter.title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (chapter.read) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            download?.let { d ->
+                when (d.status) {
+                    DownloadStatus.DOWNLOADING -> Text(
+                        if (d.total > 0) "下载中 ${d.done}/${d.total}" else "下载中…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+
+                    DownloadStatus.QUEUED -> Text(
+                        "排队中",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    DownloadStatus.FAILED -> Text(
+                        "下载失败：${d.error.ifBlank { "重试可继续" }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    DownloadStatus.COMPLETED -> Text(
+                        "已离线",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
         if (chapter.read) {
             Spacer(Modifier.width(6.dp))
             Icon(
@@ -568,13 +768,71 @@ private fun ChapterRow(chapter: Chapter, onClick: () -> Unit) {
                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
             )
         }
-        if (chapter.lastPage > 0 && !chapter.read) {
+        if (chapter.lastPage > 0 && !chapter.read && download == null) {
             Spacer(Modifier.width(8.dp))
             Text(
                 "第 ${chapter.lastPage + 1} 页",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        val current = download
+        if (current == null) {
+            IconButton(onClick = onDownload) {
+                Icon(
+                    Icons.Rounded.Download,
+                    contentDescription = "下载本章",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        } else {
+            when (current.status) {
+                DownloadStatus.COMPLETED -> IconButton(onClick = onDelete) {
+                    Icon(
+                        Icons.Rounded.DownloadDone,
+                        contentDescription = "删除本章下载",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                DownloadStatus.DOWNLOADING -> IconButton(onClick = onDelete) {
+                    CircularProgressIndicator(
+                        progress = { if (current.total > 0) current.done.toFloat() / current.total else 0f },
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                DownloadStatus.QUEUED -> IconButton(onClick = onDelete) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "取消下载",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                DownloadStatus.FAILED -> IconButton(onClick = onDownload) {
+                    Icon(
+                        Icons.Rounded.ErrorOutline,
+                        contentDescription = "重试下载",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                else -> IconButton(onClick = onDownload) {
+                    Icon(
+                        Icons.Rounded.Download,
+                        contentDescription = "下载本章",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
         }
     }
 }

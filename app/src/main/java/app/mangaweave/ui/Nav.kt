@@ -38,8 +38,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -50,6 +52,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.mangaweave.notify.UpdateNotifyNavigation
 import app.mangaweave.ui.screens.AddSourceScreen
 import app.mangaweave.ui.screens.BrowseScreen
 import app.mangaweave.ui.screens.DetailScreen
@@ -60,6 +64,7 @@ import app.mangaweave.ui.screens.MigrationScreen
 import app.mangaweave.ui.screens.ReaderScreen
 import app.mangaweave.ui.screens.SettingsScreen
 import app.mangaweave.ui.screens.SourceEditScreen
+import app.mangaweave.ui.screens.SourceVerificationScreen
 import app.mangaweave.ui.screens.cacheSourceCards
 import app.mangaweave.ui.screens.loadSourceCards
 import app.mangaweave.ui.components.rememberApp
@@ -77,12 +82,15 @@ object Routes {
     const val READER = "reader/{entryId}/{chapterId}/{page}"
     const val MIGRATION = "migration/{workId}"
     const val SOURCE_EDIT = "source/{sourceId}"
+    const val SOURCE_VERIFY = "verify/{sourceId}?url={url}&host={host}"
     const val BROWSE = "browse/{sourceId}?title={title}"
 
     fun detail(entryId: Long) = "detail/$entryId"
     fun reader(entryId: Long, chapterId: Long, page: Int) = "reader/$entryId/$chapterId/$page"
     fun migration(workId: String) = "migration/${Uri.encode(workId)}"
     fun sourceEdit(sourceId: String) = "source/${Uri.encode(sourceId)}"
+    fun sourceVerify(sourceId: String, url: String = "", host: String = "") =
+        "verify/${Uri.encode(sourceId)}?url=${Uri.encode(url)}&host=${Uri.encode(host)}"
     fun browse(sourceId: String, title: String) = "browse/${Uri.encode(sourceId)}?title=${Uri.encode(title)}"
 }
 
@@ -121,6 +129,30 @@ fun AppNav(onStartupReady: () -> Unit = {}) {
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    var verificationPrompt by remember {
+        mutableStateOf<app.mangaweave.net.VerificationPrompt?>(null)
+    }
+    LaunchedEffect(Unit) {
+        application.container.gateway.verification.prompts.collect { prompt ->
+            // 协调器已保证同 source+host 只有一个活动会话；这里只避免重复对话框，
+            // 不再用固定秒数抑制提示，否则取消后的下一次真实挑战会被吞掉。
+            if (verificationPrompt?.sessionKey == prompt.sessionKey) return@collect
+            if (currentRoute?.startsWith("verify/") == true) {
+                application.container.gateway.verification.cancelChallenge(prompt.sourceId, prompt.host)
+                return@collect
+            }
+            verificationPrompt = prompt
+        }
+    }
+    // 点击更新通知：无论当前在哪个页面，都回到书架并切到「有更新」筛选。
+    val openUpdates by UpdateNotifyNavigation.openUpdates.collectAsStateWithLifecycle()
+    LaunchedEffect(openUpdates) {
+        if (openUpdates <= 0) return@LaunchedEffect
+        navController.navigate(Routes.LIBRARY) {
+            popUpTo(navController.graph.findStartDestination().id) { inclusive = false }
+            launchSingleTop = true
+        }
+    }
     val tabs = listOf(
         Tab(Routes.LIBRARY, "书架", Icons.Outlined.AutoStories, Icons.Rounded.AutoStories),
         Tab(Routes.DISCOVER, "发现", Icons.Outlined.Explore, Icons.Rounded.Explore),
@@ -216,6 +248,7 @@ fun AppNav(onStartupReady: () -> Unit = {}) {
                     onDiscover = { navController.navigate(Routes.ADD_SOURCE) },
                     onToast = toast,
                     onLocalReady = onStartupReady,
+                    openUpdatesRequest = openUpdates,
                 )
             }
             composable(Routes.DISCOVER) {
@@ -314,6 +347,37 @@ fun AppNav(onStartupReady: () -> Unit = {}) {
                     sourceId = entry.arguments?.getString("sourceId").orEmpty(),
                     onBack = { navController.popBackStack() },
                     onToast = toast,
+                    onVerify = { id, url -> navController.navigate(Routes.sourceVerify(id, url)) },
+                )
+            }
+            composable(
+                Routes.SOURCE_VERIFY,
+                arguments = listOf(
+                    navArgument("sourceId") { type = NavType.StringType },
+                    navArgument("url") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                    navArgument("host") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    },
+                ),
+            ) { entry ->
+                SourceVerificationScreen(
+                    sourceId = entry.arguments?.getString("sourceId").orEmpty(),
+                    initialUrl = entry.arguments?.getString("url").orEmpty(),
+                    sessionHost = entry.arguments?.getString("host").orEmpty(),
+                    onBack = { cancelled ->
+                        if (cancelled) {
+                            val id = entry.arguments?.getString("sourceId").orEmpty()
+                            val host = entry.arguments?.getString("host").orEmpty()
+                            application.container.gateway.verification.cancelChallenge(id, host)
+                            if (verificationPrompt?.sourceId == id) verificationPrompt = null
+                        }
+                        navController.popBackStack()
+                    },
+                    onToast = toast,
                 )
             }
             composable(
@@ -335,10 +399,44 @@ fun AppNav(onStartupReady: () -> Unit = {}) {
                         navController.navigate(Routes.detail(it))
                     },
                     onToast = toast,
+                    onVerify = { id, url -> navController.navigate(Routes.sourceVerify(id, url)) },
                 )
             }
         }
         }
+    }
+
+    verificationPrompt?.let { prompt ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {
+                verificationPrompt?.let {
+                    application.container.gateway.verification.cancelChallenge(it.sourceId, it.host)
+                }
+                verificationPrompt = null
+            },
+            title = { Text("需要重新验证「${prompt.sourceName}」") },
+            text = {
+                Text(
+                    (prompt.reason.ifBlank { "站点要求人机验证。" }) +
+                        "\n\n将在 App 内打开站点。请你自行点击验证，看到正常内容后点「完成并保存」；" +
+                        "Cookie 与此 WebView 的 UA 会用于该源的列表、详情、章节和图片请求。",
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    verificationPrompt = null
+                    navController.navigate(Routes.sourceVerify(prompt.sourceId, prompt.url, prompt.host))
+                }) { Text("去验证") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    application.container.gateway.verification.cancelChallenge(prompt.sourceId, prompt.host)
+                    verificationPrompt = null
+                }) {
+                    Text("稍后")
+                }
+            },
+        )
     }
 }
 

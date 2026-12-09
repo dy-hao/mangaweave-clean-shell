@@ -36,9 +36,8 @@ data class UpdateCheckReport(
 /**
  * 收藏更新检测（纯本地）。
  *
- * 纯净壳不连接任何自有服务器：只在本机通过用户导入的源规则重新解析详情页，
- * 对比本地章节库的章节数与最新章节指纹。最多 [LOCAL_LIMIT] 部、3 并发，
- * 协程取消即停；打开详情即视为已读，角标清零。
+ * 只在本机通过用户自行导入的规则重新解析详情页，对比本地章节库的章节数与最新章节指纹。
+ * 最多检测 [LOCAL_LIMIT] 部、3 并发，协程取消即停；不连接任何自有服务器或代爬服务。
  */
 class UpdateChecker(
     private val works: WorkRepository,
@@ -88,9 +87,9 @@ class UpdateChecker(
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            val report = UpdateCheckReport(failed = 1)
-            preferences.recordUpdateCheck(System.currentTimeMillis(), "检测失败：${t.message ?: t.javaClass.simpleName}")
-            report
+            val message = t.message ?: t.javaClass.simpleName
+            preferences.recordUpdateCheck(System.currentTimeMillis(), "检测失败：$message")
+            UpdateCheckReport(failed = 1)
         } finally {
             gate.unlock()
         }
@@ -176,7 +175,7 @@ class UpdateChecker(
         )
     }
 
-    private companion object {
+    companion object {
         private const val LOCAL_LIMIT = 60
         private const val LOCAL_CONCURRENCY = 3
         private const val LOCAL_TIMEOUT_MS = 20_000L

@@ -33,7 +33,7 @@ data class UpdateCandidate(
     val previous: WorkUpdateRow?,
 )
 
-/** 本地章节库的最新状态，用于本机收藏更新检测。 */
+/** 本地章节库的最新状态，用于收藏更新检测。 */
 data class LocalChapterState(
     val count: Int,
     val latestTitle: String,
@@ -42,7 +42,19 @@ data class LocalChapterState(
     val latestNumber: Double,
 )
 
-/** 章节指纹：章节数 + 最新 5 章 URL。 */
+/** 一次检测中确认新增章节的收藏，带作品标题，供合并通知使用。 */
+data class UpdatedWork(
+    val workId: String,
+    val title: String,
+    val latestTitle: String,
+    val latestUrl: String,
+    val signature: String,
+    val chapterCount: Int,
+    val newCount: Int,
+    val updateAt: Long,
+)
+
+/** 章节指纹：章节数 + 最新 5 章 URL，用于比较两次本机检测结果。 */
 object UpdateSignature {
     fun of(chapterCount: Int, latestUrls: List<String>): String {
         val text = buildString {
@@ -162,6 +174,42 @@ class WorkUpdateRepository(private val db: MangaDb) {
             "UPDATE work_update SET checked_at=?, error=? WHERE work_id=?",
             arrayOf(checkedAt, error.take(300), workId),
         )
+    }
+
+    /**
+     * 本次检测中「确认新增章节」的收藏：update_at 在 [since] 之后且仍有未读角标。
+     * 只读 work_update 与 work，不触发网络。
+     */
+    fun updatedSince(since: Long, limit: Int = 100): List<UpdatedWork> {
+        val items = mutableListOf<UpdatedWork>()
+        db.readableDatabase.rawQuery(
+            """
+            SELECT u.work_id, w.title, u.latest_title, u.latest_url, u.signature,
+                   u.chapter_count, u.new_count, u.update_at
+            FROM work_update u
+            JOIN work w ON w.id = u.work_id
+            WHERE w.favorite = 1 AND u.update_at >= ? AND u.new_count > 0
+            ORDER BY u.update_at DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(since.toString(), limit.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                items.add(
+                    UpdatedWork(
+                        workId = c.str("work_id"),
+                        title = c.str("title"),
+                        latestTitle = c.str("latest_title"),
+                        latestUrl = c.str("latest_url"),
+                        signature = c.str("signature"),
+                        chapterCount = c.int("chapter_count"),
+                        newCount = c.int("new_count"),
+                        updateAt = c.long("update_at"),
+                    ),
+                )
+            }
+        }
+        return items
     }
 
     fun delete(workId: String) {

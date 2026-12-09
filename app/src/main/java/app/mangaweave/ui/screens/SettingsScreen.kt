@@ -1,5 +1,11 @@
 package app.mangaweave.ui.screens
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,10 +40,17 @@ import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
@@ -46,10 +59,13 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -65,18 +82,29 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.mangaweave.BuildConfig
 import app.mangaweave.R
+import app.mangaweave.data.DownloadStatus
 import app.mangaweave.data.ReaderMode
 import app.mangaweave.data.ReadingDirection
 import app.mangaweave.data.SourceInfo
+import app.mangaweave.net.SourceVerificationState
 import app.mangaweave.data.ThemeMode
+import app.mangaweave.data.ThemePalette
+import app.mangaweave.download.ChapterDownloadService
+import app.mangaweave.notify.UpdateNotifyScheduler
 import app.mangaweave.ui.components.GroupCard
 import app.mangaweave.ui.components.GroupDivider
 import app.mangaweave.ui.components.Pill
 import app.mangaweave.ui.components.ScreenHeader
 import app.mangaweave.ui.components.rememberApp
+import app.mangaweave.ui.theme.colorScheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -101,19 +129,60 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sources by app.container.sourceRepository.sourcesFlow.collectAsStateWithLifecycle()
+    val verificationVersion by app.container.gateway.verification.version.collectAsStateWithLifecycle()
     val works by app.container.workRepository.libraryFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val history by app.container.historyRepository.historyFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val chapterAscending by app.container.preferences.chapterAscending.collectAsStateWithLifecycle()
     val readingDirection by app.container.preferences.readingDirection.collectAsStateWithLifecycle()
     val defaultReaderMode by app.container.preferences.defaultReaderMode.collectAsStateWithLifecycle()
     val volumeKeyPaging by app.container.preferences.volumeKeyPaging.collectAsStateWithLifecycle()
+    val immersiveFullscreen by app.container.preferences.immersiveFullscreen.collectAsStateWithLifecycle()
     val themeMode by app.container.preferences.themeMode.collectAsStateWithLifecycle()
+    val themePalette by app.container.preferences.themePalette.collectAsStateWithLifecycle()
     val updatesEnabled by app.container.preferences.updatesEnabled.collectAsStateWithLifecycle()
     val lastUpdateCheckAt by app.container.preferences.lastUpdateCheckAt.collectAsStateWithLifecycle()
     val lastUpdateCheckStatus by app.container.preferences.lastUpdateCheckStatus.collectAsStateWithLifecycle()
+    val updateNotifyEnabled by app.container.preferences.updateNotifyEnabled.collectAsStateWithLifecycle()
+    val updateNotifyInterval by app.container.preferences.updateNotifyIntervalHours.collectAsStateWithLifecycle()
+    var notifyGranted by remember { mutableStateOf(notificationsAllowed(context)) }
+    // 从系统通知设置返回后刷新权限状态，避免开关与实际权限不一致。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) notifyGranted = notificationsAllowed(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        notifyGranted = granted
+        if (granted) {
+            app.container.preferences.setUpdateNotifyEnabled(true)
+            UpdateNotifyScheduler.schedule(context, app.container.preferences.updateNotifyIntervalHours.value)
+            onToast("更新通知已开启")
+        } else {
+            onToast("通知权限被拒绝，可在下方「通知权限」前往系统设置开启")
+        }
+    }
     var checkingUpdates by remember { mutableStateOf(false) }
     val systemDark = isSystemInDarkTheme()
+    val renderedDark = when (themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
     var confirmClear by remember { mutableStateOf(false) }
+    val downloadStates by app.container.downloads.statesFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val downloadPaused by app.container.downloads.pausedFlow.collectAsStateWithLifecycle()
+    var usedBytes by remember { mutableStateOf(0L) }
+    var confirmClearDownloads by remember { mutableStateOf(false) }
+    val offlineChapters = downloadStates.values.count { it.status == DownloadStatus.COMPLETED }
+    val pendingDownloads = downloadStates.values.count { it.pending }
+    LaunchedEffect(downloadStates.size, offlineChapters) {
+        usedBytes = withContext(Dispatchers.IO) { app.container.downloads.usedBytes() }
+    }
     // 源较多时先只展示前几个，避免设置页被源列表占满、把外观/阅读推到很下面。
     var showAllSources by remember { mutableStateOf(false) }
     val visibleSources = if (showAllSources || sources.size <= 5) sources else sources.take(5)
@@ -184,7 +253,7 @@ fun SettingsScreen(
                 GroupCard {
                     if (sources.isEmpty()) {
                         Text(
-                            "还没有源。纯净版不内置任何源，请点右上角 + 或下面的「导入源规则」，从本地 JSON 文件、规则 URL 或分享码导入你自己准备的规则。",
+                            "还没有添加源。本应用不附带任何站点规则或内容；点右上角 + 或下面的「添加源」，自行导入规则或粘贴网址生成草稿。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -196,6 +265,7 @@ fun SettingsScreen(
                             SourceRow(
                                 source = source,
                                 workCount = app.container.workRepository.workCountForSource(source.id),
+                                verificationStatus = app.container.gateway.verificationState(source.id).status,
                                 onClick = { onOpenSource(source.id) },
                                 onToggle = { enabled ->
                                     app.container.sourceRepository.setEnabled(source.id, enabled)
@@ -217,8 +287,8 @@ fun SettingsScreen(
                     }
                     SettingRow(
                         icon = Icons.Rounded.Add,
-                        title = "导入源规则",
-                        subtitle = "本地文件 / 规则 URL / 分享码，导入你自己准备的站点规则",
+                        title = "添加源",
+                        subtitle = "粘贴网址，自动探测列表 / 详情 / 章节 / 图片",
                         trailingChevron = true,
                         onClick = onAddSource,
                     )
@@ -232,7 +302,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.CloudSync,
                         title = "自动检测收藏更新",
                         subtitle = if (updatesEnabled) {
-                            "书架可见时约 30 分钟一次，只在本机按你导入的规则检查"
+                            "书架可见时约 30 分钟一次；仅在本机按你导入的规则重新解析详情页"
                         } else {
                             "已关闭；仍可用下面的「立即检测」手动检查"
                         },
@@ -244,7 +314,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.Sync,
                         title = if (checkingUpdates) "正在检测…" else "立即检测收藏更新",
                         subtitle = if (checkingUpdates) {
-                            "正在本机重新解析收藏作品的详情页"
+                            "立即在本机逐个检查收藏作品的详情页，失败只影响对应作品"
                         } else {
                             updateStatusText(lastUpdateCheckAt, lastUpdateCheckStatus)
                         },
@@ -258,6 +328,96 @@ fun SettingsScreen(
                                 }
                                 checkingUpdates = false
                                 onToast(report?.summary() ?: "更新检测已有任务在运行")
+                            }
+                        },
+                    )
+                }
+            }
+
+            item { SectionLabel("更新提醒", if (updateNotifyEnabled && notifyGranted) "已开启" else "已关闭") }
+            item {
+                GroupCard {
+                    SettingSwitchRow(
+                        icon = Icons.Rounded.Notifications,
+                        title = "后台更新通知",
+                        subtitle = when {
+                            !updateNotifyEnabled -> "关闭时不调度后台任务；开启后按周期在后台检查"
+                            !notifyGranted -> "已开启，但通知权限未授予，请先在下方允许通知"
+                            else -> "每 $updateNotifyInterval 小时检查一次，多部更新合并为一条通知"
+                        },
+                        checked = updateNotifyEnabled,
+                        onCheckedChange = { checked ->
+                            if (!checked) {
+                                app.container.preferences.setUpdateNotifyEnabled(false)
+                                UpdateNotifyScheduler.cancel(context)
+                                app.container.updateNotifier.cancelSummary()
+                                onToast("已关闭更新通知，后台任务已取消")
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifyGranted) {
+                                val prefs = app.container.preferences
+                                if (!prefs.notificationPermissionAsked()) {
+                                    // 只在首次开启时弹系统对话框；拒绝后不再反复弹。
+                                    prefs.markNotificationPermissionAsked()
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    onToast("通知权限未授予，请点击下方「通知权限」前往系统设置")
+                                }
+                            } else {
+                                app.container.preferences.setUpdateNotifyEnabled(true)
+                                UpdateNotifyScheduler.schedule(context, updateNotifyInterval)
+                                onToast("已开启更新通知，每 $updateNotifyInterval 小时检查一次")
+                            }
+                        },
+                    )
+                    GroupDivider(startIndent = 16.dp)
+                    SettingChoiceRow(
+                        icon = Icons.Rounded.Schedule,
+                        title = "检查周期",
+                        subtitle = "仅在网络可用时运行，不做精确闹钟；系统可能因省电策略延后",
+                    ) {
+                        listOf(6, 12, 24).forEach { hours ->
+                            SettingChip(
+                                label = "$hours 小时",
+                                selected = updateNotifyInterval == hours,
+                                onClick = {
+                                    app.container.preferences.setUpdateNotifyIntervalHours(hours)
+                                    if (updateNotifyEnabled && notifyGranted) {
+                                        UpdateNotifyScheduler.schedule(context, hours)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        GroupDivider(startIndent = 16.dp)
+                        SettingRow(
+                            icon = if (notifyGranted) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff,
+                            title = "通知权限",
+                            subtitle = if (notifyGranted) {
+                                "已允许，点击查看系统通知设置"
+                            } else {
+                                "未授予 · 点击前往系统设置开启（不会再自动弹窗）"
+                            },
+                            trailingChevron = true,
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                runCatching { context.startActivity(intent) }
+                                    .onFailure { onToast("无法打开系统通知设置") }
+                            },
+                        )
+                    }
+                    GroupDivider(startIndent = 16.dp)
+                    SettingRow(
+                        icon = Icons.Rounded.Sync,
+                        title = "立即运行一次后台检测",
+                        subtitle = "用于验证 WorkManager 任务与通知，不影响周期计划",
+                        trailingChevron = true,
+                        onClick = {
+                            if (!updateNotifyEnabled) {
+                                onToast("请先开启后台更新通知")
+                            } else {
+                                UpdateNotifyScheduler.runNow(context)
+                                onToast("已排入后台检测，稍后查看通知")
                             }
                         },
                     )
@@ -284,6 +444,14 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    GroupDivider(startIndent = 16.dp)
+                    PaletteSelector(
+                        current = themePalette,
+                        dark = renderedDark,
+                        onSelect = { item ->
+                            app.container.preferences.setThemePalette(item)
+                        },
+                    )
                 }
             }
 
@@ -331,11 +499,82 @@ fun SettingsScreen(
                     )
                     GroupDivider(startIndent = 16.dp)
                     SettingSwitchRow(
+                        icon = Icons.Rounded.Fullscreen,
+                        title = "沉浸全屏",
+                        subtitle = if (immersiveFullscreen) {
+                            "进入阅读隐藏系统状态栏和导航栏，内容避让刘海与手势区"
+                        } else {
+                            "进入阅读保留系统状态栏和导航栏"
+                        },
+                        checked = immersiveFullscreen,
+                        onCheckedChange = { app.container.preferences.setImmersiveFullscreen(it) },
+                    )
+                    GroupDivider(startIndent = 16.dp)
+                    SettingSwitchRow(
                         icon = Icons.AutoMirrored.Rounded.Sort,
                         title = "章节正序排列",
                         subtitle = if (chapterAscending) "从第 1 话开始向后排列" else "最新话在前，向下回溯",
                         checked = chapterAscending,
                         onCheckedChange = { app.container.preferences.setChapterAscending(it) },
+                    )
+                }
+            }
+
+            item {
+                SectionLabel(
+                    "离线下载",
+                    when {
+                        downloadPaused && pendingDownloads > 0 -> "已暂停"
+                        pendingDownloads > 0 -> "下载中"
+                        offlineChapters > 0 -> "已离线 $offlineChapters 章"
+                        else -> "未使用"
+                    },
+                )
+            }
+            item {
+                GroupCard {
+                    SettingRow(
+                        icon = Icons.Rounded.Download,
+                        title = "已用空间",
+                        subtitle = "${formatBytes(usedBytes)} · 已离线 $offlineChapters 章",
+                        trailingChevron = false,
+                        onClick = {
+                            scope.launch {
+                                usedBytes = withContext(Dispatchers.IO) { app.container.downloads.usedBytes() }
+                            }
+                        },
+                    )
+                    GroupDivider(startIndent = 16.dp)
+                    SettingRow(
+                        icon = if (downloadPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                        title = if (downloadPaused) "继续下载" else "暂停下载",
+                        subtitle = if (pendingDownloads > 0) {
+                            "队列中 $pendingDownloads 章"
+                        } else {
+                            "当前没有待下载章节"
+                        },
+                        trailingChevron = false,
+                        onClick = {
+                            if (downloadPaused) {
+                                app.container.downloadController.resume()
+                                ChapterDownloadService.start(context)
+                                onToast("已继续下载")
+                            } else if (pendingDownloads > 0) {
+                                app.container.downloadController.pause()
+                                ChapterDownloadService.pause(context)
+                                onToast("已暂停下载")
+                            } else {
+                                onToast("当前没有待下载章节")
+                            }
+                        },
+                    )
+                    GroupDivider()
+                    SettingRow(
+                        icon = Icons.Rounded.DeleteSweep,
+                        title = "清除全部下载",
+                        subtitle = "删除所有离线章节图片，不影响书架与阅读进度",
+                        trailingChevron = true,
+                        onClick = { confirmClearDownloads = true },
                     )
                 }
             }
@@ -394,7 +633,7 @@ fun SettingsScreen(
                                     Pill(BuildConfig.VERSION_NAME)
                                 }
                                 Text(
-                                    "自定义源漫画阅读器",
+                                    "通用阅读器 · 自定义规则引擎",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -402,25 +641,25 @@ fun SettingsScreen(
                         }
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "纯净壳只提供阅读工具，不内置、不订阅、不代爬任何源。所有站点规则都由你自行准备，并通过本地文件、规则 URL 或分享码导入。",
+                            "本应用是通用阅读器与规则引擎，不提供、不内置、不分发任何漫画内容、站点规则或链接，也不提供规则订阅、目录下发或代爬服务。应用首次启动不附带任何站点；所有规则、网址与内容均由你自行导入或添加。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "阅读器提供整页 / 双页 / 条漫三种模式、左右阅读方向、音量键翻页、渐进加载与前后章无缝衔接，页面和图片缓存在本机。",
+                            "请仅添加你有权访问的规则与内容，并自行确保符合所在地法律法规、站点服务条款及版权要求。你对自行导入的规则、访问的站点及获取的内容负责。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "规则协议对齐 Yealico SiteRule（JSON + CSS/JSONPath 选择器 + 函数链 + 占位符），需要 JS / 验证的站点交给内置 WebView 渲染；不兼容 Tachiyomi 扩展 APK。规则格式与示例见仓库 docs/SOURCE_RULE_FORMAT.md。",
+                            "支持本地文件、分享码、二维码与粘贴 JSON 导入规则，也提供规则校验、人工验证、书架历史、聚合搜索和本地收藏更新检测。规则解析与网页渲染只处理你主动提供的地址；不兼容 Tachiyomi 扩展 APK。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "数据全部保存在本机 SQLite，可随时导出；卸载前请先备份。请仅导入你有权访问的内容，遵守当地法律与站点条款。",
+                            "数据保存在本机 SQLite，可随时导出；卸载前请先备份。开源许可与第三方依赖声明见仓库 LICENSE 与 NOTICE。",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -445,6 +684,47 @@ fun SettingsScreen(
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
         )
     }
+
+    if (confirmClearDownloads) {
+        AlertDialog(
+            onDismissRequest = { confirmClearDownloads = false },
+            title = { Text("清除全部下载？") },
+            text = { Text("将删除 ${formatBytes(usedBytes)} 的离线图片，书架与阅读进度不受影响。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearDownloads = false
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            app.container.downloadController.cancelAllAndClear()
+                        }
+                        usedBytes = withContext(Dispatchers.IO) { app.container.downloads.usedBytes() }
+                        onToast("已清除全部下载")
+                    }
+                }) { Text("清除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearDownloads = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+/** 通知权限是否可用：Android 13+ 运行时权限 + 系统通知总开关。 */
+private fun notificationsAllowed(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+        PackageManager.PERMISSION_GRANTED
+    ) {
+        return false
+    }
+    return NotificationManagerCompat.from(context).areNotificationsEnabled()
+}
+
+/** 空间展示用：B / KB / MB / GB，保留一位小数。 */
+private fun formatBytes(bytes: Long): String = when {    bytes >= 1024L * 1024 * 1024 -> String.format(Locale.US, "%.1f GB", bytes / (1024.0 * 1024 * 1024))
+    bytes >= 1024L * 1024 -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024))
+    bytes >= 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    else -> "$bytes B"
 }
 
 private fun updateStatusText(lastAt: Long, status: String): String {
@@ -486,6 +766,7 @@ private fun SectionLabel(title: String, trailing: String? = null) {
 private fun SourceRow(
     source: SourceInfo,
     workCount: Int,
+    verificationStatus: String,
     onClick: () -> Unit,
     onToggle: (Boolean) -> Unit,
 ) {
@@ -540,6 +821,11 @@ private fun SourceRow(
                 buildString {
                     append(source.domain.ifBlank { "本地规则" })
                     append(" · $workCount 部作品")
+                    if (verificationStatus == SourceVerificationState.STATUS_VERIFIED) {
+                        append(" · 已验证")
+                    } else if (verificationStatus == SourceVerificationState.STATUS_INVALID) {
+                        append(" · 验证已失效")
+                    }
                     if (!source.enabled) append(" · 已停用")
                 },
                 style = MaterialTheme.typography.labelSmall,
@@ -664,6 +950,82 @@ private fun SettingIcon(icon: ImageVector) {
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+    }
+}
+
+/** 配色选择：名称 + 双色色卡预览；点选后立即重组全局主题。 */
+@Composable
+private fun PaletteSelector(
+    current: ThemePalette,
+    dark: Boolean,
+    onSelect: (ThemePalette) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Text("配色", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+        Text(
+            "按钮、选中态、导航高亮、启动动画与桌面图标会一起切换",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        ThemePalette.entries.forEachIndexed { index, palette ->
+            if (index > 0) Spacer(Modifier.height(6.dp))
+            PaletteRow(
+                palette = palette,
+                selected = current == palette,
+                dark = dark,
+                onClick = { onSelect(palette) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PaletteRow(
+    palette: ThemePalette,
+    selected: Boolean,
+    dark: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = palette.colorScheme(dark)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                else Color.Transparent,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(Brush.linearGradient(listOf(scheme.primary, scheme.secondary))),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            palette.label,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            Text(
+                "当前",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        RadioButton(selected = selected, onClick = null)
     }
 }
 

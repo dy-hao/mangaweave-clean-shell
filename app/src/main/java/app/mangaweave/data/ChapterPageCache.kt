@@ -8,7 +8,7 @@ import java.security.MessageDigest
 
 /**
  * 章节页地址缓存：按 source + 章节地址落盘。
- * 命中后重进同一话不再重复解析，多页章节也能更快恢复。
+ * 命中后重进同一话不再重复解析（dm5 一话 27 页，重新解析需要几十秒）。
  * 容量上限 [maxBytes]，超过后按最近访问时间淘汰较旧条目，避免长期阅读无限占空间。
  */
 class ChapterPageCache(

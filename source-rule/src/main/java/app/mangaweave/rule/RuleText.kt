@@ -1,7 +1,7 @@
 package app.mangaweave.rule
 
 /** 规则执行阶段抛出的可读异常，UI 直接展示 message。 */
-class RuleException(
+open class RuleException(
     val stage: String,
     val field: String? = null,
     message: String,

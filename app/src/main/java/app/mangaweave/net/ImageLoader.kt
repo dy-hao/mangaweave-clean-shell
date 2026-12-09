@@ -20,6 +20,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -57,6 +60,12 @@ class ImageLoader(
     context: Context? = null,
     private val disk: ImageDiskCache? = null,
 ) {
+    /** 图片签名/临时 URL 已失效；阅读页按 sourceId+旧 URL 定位并重解析所属章节。 */
+    data class ExpiredImage(val sourceId: String?, val url: String, val status: Int)
+
+    private val _expiredImages = MutableSharedFlow<ExpiredImage>(extraBufferCapacity = 16)
+    val expiredImages: SharedFlow<ExpiredImage> = _expiredImages.asSharedFlow()
+
     private val webDecoder = context?.let { WebViewImageDecoder(it) }
     private val cache = object : LruCache<String, Bitmap>(64 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -107,14 +116,27 @@ class ImageLoader(
         try {
             return withContext(Dispatchers.IO) {
                 val headers = LinkedHashMap<String, String>()
-                gateway.imageHeaders(sourceId).forEach { (k, v) -> headers[k] = v }
+                gateway.imageHeaders(sourceId, url).forEach { (k, v) -> headers[k] = v }
                 if (headers.keys.none { it.equals("accept", true) }) {
                     headers["accept"] = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
                 }
                 val httpClient = gateway.imageClient(sourceId)
                 repeat(2) { attempt ->
                     if (!isActive) return@withContext false
-                    val outcome = backgroundPermits.withPermit { fetchBytesOnce(httpClient, url, headers) }
+                    val outcome = backgroundPermits.withPermit {
+                        fetchBytesOnce(httpClient, url, headers, sourceId)
+                    }
+                    if (outcome.verificationRequired && sourceId != null) {
+                        if (!gateway.awaitVerification(sourceId, url, "图片预取需要重新验证该源")) {
+                            return@withContext false
+                        }
+                        headers.clear()
+                        gateway.imageHeaders(sourceId, url).forEach { (k, v) -> headers[k] = v }
+                    }
+                    if (outcome.staleAddress && sourceId != null) {
+                        _expiredImages.tryEmit(ExpiredImage(sourceId, url, outcome.httpStatus))
+                        return@withContext false
+                    }
                     val bytes = outcome.bytes
                     if (bytes != null && bytes.isNotEmpty()) {
                         diskCache.write(url, bytes)
@@ -128,6 +150,62 @@ class ImageLoader(
             prefetching.remove(url)
         }
     }
+
+    /**
+     * 离线下载专用：把一张图写到章节目录。已存在的文件直接复用（断点续传不重复下载），
+     * 网络请求沿用阅读器同一条源线路（该源 client、Cookie、Referer 与系统代理）。
+     */
+    suspend fun downloadToFile(url: String, sourceId: String?, dest: File): Boolean {
+        if (dest.isFile && dest.length() > 0L) return true
+        if (url.startsWith("file://")) {
+            val source = Uri.parse(url).path?.let { File(it) } ?: return false
+            if (!source.isFile) return false
+            return withContext(Dispatchers.IO) {
+                writeAtomically(dest) { tmp -> source.copyTo(tmp, overwrite = true) }
+            }
+        }
+        val safeUrl = if (url.startsWith("//")) "https:$url" else url
+        if (!safeUrl.startsWith("http://") && !safeUrl.startsWith("https://")) return false
+        val headers = LinkedHashMap<String, String>()
+        gateway.imageHeaders(sourceId, safeUrl).forEach { (k, v) -> headers[k] = v }
+        if (headers.keys.none { it.equals("accept", true) }) {
+            headers["accept"] = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+        }
+        val httpClient = gateway.imageClient(sourceId)
+        return withContext(Dispatchers.IO) {
+            repeat(MAX_ATTEMPTS.coerceAtMost(3)) { attempt ->
+                if (!isActive) return@withContext false
+                val outcome = backgroundPermits.withPermit {
+                    fetchBytesOnce(httpClient, safeUrl, headers, sourceId)
+                }
+                if (outcome.verificationRequired && sourceId != null) {
+                    if (!gateway.awaitVerification(sourceId, safeUrl, "下载图片需要重新验证该源")) {
+                        return@withContext false
+                    }
+                    headers.clear()
+                    gateway.imageHeaders(sourceId, safeUrl).forEach { (k, v) -> headers[k] = v }
+                }
+                val bytes = outcome.bytes
+                if (bytes != null && bytes.isNotEmpty()) {
+                    val ok = writeAtomically(dest) { tmp -> tmp.writeBytes(bytes) }
+                    if (ok) return@withContext true
+                }
+                if (attempt < 2) delay(outcome.retryAfterMs ?: RETRY_DELAYS_MS[attempt])
+            }
+            false
+        }
+    }
+
+    private fun writeAtomically(dest: File, write: (File) -> Unit): Boolean = runCatching {
+        dest.parentFile?.mkdirs()
+        val tmp = File(dest.absolutePath + ".tmp")
+        write(tmp)
+        if (!tmp.renameTo(dest)) {
+            dest.delete()
+            tmp.renameTo(dest)
+        }
+        dest.isFile && dest.length() > 0L
+    }.getOrDefault(false)
 
     suspend fun load(
         url: String,
@@ -208,7 +286,8 @@ class ImageLoader(
             }
 
             val headers = LinkedHashMap<String, String>()
-            gateway.imageHeaders(sourceId).forEach { (k, v) -> headers[k] = v }
+            val safeImageUrl = if (url.startsWith("//")) "https:$url" else url
+            gateway.imageHeaders(sourceId, safeImageUrl).forEach { (k, v) -> headers[k] = v }
             extraHeaders.forEach { (k, v) -> headers[k] = v }
             if (headers.keys.none { it.equals("accept", true) }) {
                 headers["accept"] = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
@@ -218,7 +297,25 @@ class ImageLoader(
             repeat(MAX_ATTEMPTS) { attempt ->
                 if (!isActive) return@withContext ImageResult.Failure("已取消")
                 val fetchStarted = System.currentTimeMillis()
-                val outcome = interactivePermits.withPermit { fetchOnce(httpClient, url, headers) }
+                val outcome = interactivePermits.withPermit { fetchOnce(httpClient, url, headers, sourceId) }
+                if (outcome.verificationRequired && sourceId != null) {
+                    val verified = gateway.awaitVerification(
+                        sourceId,
+                        safeImageUrl,
+                        "图片请求被人机验证拦截，请重新验证该源",
+                    )
+                    if (verified && attempt < MAX_ATTEMPTS - 1) {
+                        headers.clear()
+                        gateway.imageHeaders(sourceId, safeImageUrl).forEach { (k, v) -> headers[k] = v }
+                        extraHeaders.forEach { (k, v) -> headers[k] = v }
+                        return@repeat
+                    }
+                    return@withContext ImageResult.Failure("验证已取消或未通过")
+                }
+                if (outcome.staleAddress && sourceId != null) {
+                    _expiredImages.tryEmit(ExpiredImage(sourceId, safeImageUrl, outcome.httpStatus))
+                    return@withContext ImageResult.Failure(outcome.reason)
+                }
                 val bitmap = outcome.bitmap
                 Log.i(
                     Perf.TAG,
@@ -231,7 +328,11 @@ class ImageLoader(
                     return@withContext ImageResult.Success(bitmap)
                 }
                 reason = outcome.reason
-                Log.w(TAG, "加载失败(${attempt + 1}/$MAX_ATTEMPTS) source=$sourceId url=$url：$reason headers=$headers")
+                Log.w(
+                    TAG,
+                    "加载失败(${attempt + 1}/$MAX_ATTEMPTS) source=$sourceId url=$url：$reason " +
+                        "headerNames=${headers.keys.joinToString()}",
+                )
                 if (attempt < MAX_ATTEMPTS - 1) {
                     val wait = if (outcome.rateLimited) {
                         // 429：按站点冷却（HostGovernors 已把该 host 并发减半并进入冷却），这里再等 Retry-After
@@ -260,6 +361,11 @@ class ImageLoader(
         val rateLimited: Boolean = false,
         /** 该 host 侧失败（429 / 超时 / IO）：用于 AIMD 降并发；普通 404、解码失败不算。 */
         val hostFailure: Boolean = false,
+        /** 401/403 / cf-mitigated: challenge：需要用户重新登录或做人机验证。 */
+        val verificationRequired: Boolean = false,
+        /** 404/410：签名图片地址已失效，需要重新解析章节而不是重复请求同 URL。 */
+        val staleAddress: Boolean = false,
+        val httpStatus: Int = 0,
     )
 
     /**
@@ -288,6 +394,7 @@ class ImageLoader(
         httpClient: OkHttpClient,
         url: String,
         headers: Map<String, String>,
+        sourceId: String? = null,
     ): FetchOutcome {
         val safeUrl = if (url.startsWith("//")) "https:$url" else url
         // 个别站点会给出 data:/blob:/相对路径，OkHttp 只接受 http(s)，直接当作不可加载而不是崩溃。
@@ -300,13 +407,25 @@ class ImageLoader(
         return runGoverned(safeUrl) {
             try {
                 execute(httpClient, request).use { response ->
+                    val challenge = app.mangaweave.rule.RequestGuard.isVerificationChallenge(
+                        response.code,
+                        response.headers.names().associateWith { name -> response.header(name).orEmpty() },
+                    )
                     if (!response.isSuccessful) {
                         val code = response.code
                         FetchOutcome(
-                            reason = if (code == 429) "HTTP 429 请求过密" else "HTTP $code",
+                            reason = when {
+                                challenge -> "需要重新验证该源（HTTP $code）"
+                                code == 429 -> "HTTP 429 请求过密"
+                                code == 404 || code == 410 -> "图片地址已过期，正在重新解析…"
+                                else -> "HTTP $code"
+                            },
                             retryAfterMs = if (code == 429) retryAfterMs(response) else null,
                             rateLimited = code == 429,
                             hostFailure = code == 429,
+                            verificationRequired = challenge,
+                            staleAddress = code == 404 || code == 410,
+                            httpStatus = code,
                         )
                     } else {
                         val contentType = response.header("content-type").orEmpty()
@@ -315,7 +434,14 @@ class ImageLoader(
                             bytes == null || bytes.isEmpty() -> FetchOutcome(reason = "响应为空")
                             !looksLikeImage(bytes) -> {
                                 Log.w(TAG, "[img.reject] 非图片响应 ct=$contentType bytes=${bytes.size} url=${url.take(100)}")
-                                FetchOutcome(reason = "非图片响应：${contentType.ifBlank { "未知类型" }}")
+                                FetchOutcome(
+                                    reason = if (challenge) {
+                                        "需要重新验证该源"
+                                    } else {
+                                        "非图片响应：${contentType.ifBlank { "未知类型" }}"
+                                    },
+                                    verificationRequired = challenge,
+                                )
                             }
 
                             else -> FetchOutcome(bytes = bytes)
@@ -336,6 +462,7 @@ class ImageLoader(
         httpClient: OkHttpClient,
         url: String,
         headers: Map<String, String>,
+        sourceId: String? = null,
     ): FetchOutcome {
         val safeUrl = if (url.startsWith("//")) "https:$url" else url
         // 个别站点会给出 data:/blob:/相对路径，OkHttp 只接受 http(s)，直接当作不可加载而不是崩溃。
@@ -348,12 +475,24 @@ class ImageLoader(
         return runGoverned(safeUrl) {
             try {
                 execute(httpClient, request).use { response ->
+                    val challenge = app.mangaweave.rule.RequestGuard.isVerificationChallenge(
+                        response.code,
+                        response.headers.names().associateWith { name -> response.header(name).orEmpty() },
+                    )
                     if (!response.isSuccessful) {
                         val code = response.code
                         return@use FetchOutcome(
-                            reason = if (code == 429) "HTTP 429 请求过密" else "HTTP $code",
+                            reason = when {
+                                challenge -> "需要重新验证该源（HTTP $code）"
+                                code == 429 -> "HTTP 429 请求过密"
+                                code == 404 || code == 410 -> "图片地址已过期，正在重新解析…"
+                                else -> "HTTP $code"
+                            },
                             retryAfterMs = if (code == 429) retryAfterMs(response) else null,
                             rateLimited = code == 429,
+                            verificationRequired = challenge,
+                            staleAddress = code == 404 || code == 410,
+                            httpStatus = code,
                         )
                     }
                     val contentType = response.header("content-type").orEmpty()
@@ -365,7 +504,11 @@ class ImageLoader(
                             TAG,
                             "[img.reject] 非图片响应 ct=$contentType bytes=${bytes.size} url=${url.take(100)}",
                         )
-                        return@use FetchOutcome(reason = "非图片响应：${contentType.ifBlank { "未知类型" }}")
+                        return@use FetchOutcome(
+                            reason = if (challenge) "需要重新验证该源"
+                            else "非图片响应：${contentType.ifBlank { "未知类型" }}",
+                            verificationRequired = challenge,
+                        )
                     }
                     var bitmap = decodeBitmap(bytes)
                     if (bitmap == null && webDecoder != null) {

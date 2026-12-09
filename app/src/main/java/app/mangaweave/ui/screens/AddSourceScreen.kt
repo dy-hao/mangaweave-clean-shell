@@ -62,7 +62,6 @@ import androidx.compose.ui.unit.dp
 import app.mangaweave.data.SourceInfo
 import app.mangaweave.rule.ParsedRule
 import app.mangaweave.rule.Placeholders
-import app.mangaweave.rule.RuleGenerator
 import app.mangaweave.rule.RuleProbe
 import app.mangaweave.rule.RuleValidator
 import app.mangaweave.rule.ShareCode
@@ -111,42 +110,17 @@ fun AddSourceScreen(
 
     BackHandler(enabled = step > 0) { step -= 1 }
 
-    /**
-     * 导入用户自己提供的内容：
-     * - 分享码 / 分享链接 / 原始规则 JSON；
-     * - 指向规则 JSON 的 URL；
-     * - 普通站点 URL：抓取首页后生成一份启发式规则草稿，供用户预览与编辑。
-     */
     fun importShare(text: String) {
         val raw = text.trim()
         if (raw.isEmpty()) {
-            shareError = "请先提供规则 JSON、规则 URL、站点 URL 或分享码"
+            shareError = "请先粘贴分享码或分享链接"
             return
         }
         shareError = null
         scope.launch {
             parsingShare = true
             try {
-                val json = withContext(Dispatchers.IO) {
-                    val isWebUrl = raw.startsWith("http://", ignoreCase = true) ||
-                        raw.startsWith("https://", ignoreCase = true)
-                    val hasSharePayload = isWebUrl &&
-                        (raw.contains("d=", ignoreCase = true) || raw.contains("rule=", ignoreCase = true))
-                    when {
-                        isWebUrl && !hasSharePayload -> {
-                            val body = app.container.gateway.fetchRaw(raw, mapOf("accept" to "application/json,text/html"))
-                            val trimmed = body.trimStart()
-                            if (trimmed.startsWith("{") || trimmed.startsWith("MWR1:", ignoreCase = true) ||
-                                trimmed.startsWith("mangaweave://", ignoreCase = true)
-                            ) {
-                                ShareCode.decode(body)
-                            } else {
-                                RuleGenerator.generate(raw, body).ruleJson
-                            }
-                        }
-                        else -> ShareCode.decode(raw)
-                    }
-                }
+                val json = withContext(Dispatchers.IO) { ShareCode.decode(raw) }
                 val parsed = ParsedRule.parse(json)
                 val site = parsed.site
                 ruleText = prettyJson(json)
@@ -165,28 +139,9 @@ fun AddSourceScreen(
                     }
                 }
             } catch (t: Throwable) {
-                shareError = t.message ?: "无法解析导入内容"
+                shareError = t.message ?: "无法解析分享内容"
             } finally {
                 parsingShare = false
-            }
-        }
-    }
-
-    val ruleFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                parsingShare = true
-                val text = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    }.getOrNull()
-                }
-                parsingShare = false
-                if (text.isNullOrBlank()) {
-                    shareError = "无法读取这个文件，请选择 UTF-8 编码的规则 JSON"
-                } else {
-                    importShare(text)
-                }
             }
         }
     }
@@ -241,7 +196,7 @@ fun AddSourceScreen(
                 val site: SiteDef = parsed.site
                 val resolvedName = name.ifBlank { site.name.orEmpty().ifBlank { "未命名源" } }
                 // 同一份源再次导入时复用既有行（按规范化域名 / 规则指纹 / 名称判定），
-                // 只更新规则，不新建第二条。
+                // 只更新规则，不新建第二条；同一源被再次导入时也不会变成重复项。
                 val same = savedId?.let { app.container.sourceRepository.get(it) }
                     ?: app.container.sourceRepository.findSameForImport(
                         domain = site.domain.orEmpty(),
@@ -287,9 +242,9 @@ fun AddSourceScreen(
                 Icon(Icons.Rounded.ArrowBack, contentDescription = "返回")
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text("导入源规则", style = MaterialTheme.typography.titleLarge)
+                Text("添加源", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "本地文件 / URL / 分享码 / 二维码",
+                    "分享码 / 二维码导入",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -315,11 +270,10 @@ fun AddSourceScreen(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.padding(18.dp)) {
-                            Text("导入你自己的源规则", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("导入分享规则", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "本应用不内置任何源。把你自己准备的规则 JSON、规则 URL、站点 URL 或分享码粘贴到这里；" +
-                                    "也可以从本地 JSON 文件、二维码图片导入。导入前会先展示站点名、域名与能力项，确认后再保存。",
+                                "在电脑端用分析技能生成规则后，把分享码粘贴到这里，或扫描/选择分享二维码。导入前会先展示站点名、域名与能力项。",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -327,10 +281,10 @@ fun AddSourceScreen(
                             OutlinedTextField(
                                 value = shareInput,
                                 onValueChange = { shareInput = it },
-                                label = { Text("规则 JSON / 规则 URL / 站点 URL / 分享码") },
-                                placeholder = { Text("MWR1:…、https://…/rule.json、https://站点/ 或 https://…/import?d=…") },
+                                label = { Text("分享码 / 分享链接") },
+                                placeholder = { Text("MWR1:… 或 https://…/import?d=…") },
                                 minLines = 2,
-                                maxLines = 5,
+                                maxLines = 4,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -349,16 +303,6 @@ fun AddSourceScreen(
                                     Text("解析并预览", fontWeight = FontWeight.SemiBold)
                                 }
                             }
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    ruleFileLauncher.launch(
-                                        arrayOf("application/json", "text/plain", "application/octet-stream"),
-                                    )
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("从本地文件导入规则 JSON") }
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(

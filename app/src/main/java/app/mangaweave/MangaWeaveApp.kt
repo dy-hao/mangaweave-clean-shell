@@ -5,6 +5,7 @@ import android.app.UiModeManager
 import android.content.Context
 import android.os.Build
 import app.mangaweave.data.ThemeMode
+import app.mangaweave.notify.UpdateNotifyScheduler
 import app.mangaweave.util.Perf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,10 +46,15 @@ class MangaWeaveApp : Application() {
         container = AppContainer(this)
         // 先修正系统级夜间模式，后续启动窗口与首帧资源都按同一模式解析。
         syncApplicationNightMode(this, container.preferences.themeMode.value)
+        // 前台判断与通知渠道只需要轻量注册，放在主线程完成；真正的调度对齐在 IO 线程。
+        AppForeground.register(this)
+        container.updateNotifier.ensureChannel()
         Perf.mark("app.container.ready")
         // 所有启动期 IO 都放到 IO 线程，主线程只负责把首帧画出来。
         appScope.launch {
-            // 校正旧版本遗留的「1 页」章节：只查 page_count=1 的记录，后台执行不阻塞启动
+            // 通知开关与周期可能在上次进程被升级/清理时没有落地，这里对齐一次 WorkManager 状态。
+            runCatching { UpdateNotifyScheduler.reconcile(this@MangaWeaveApp, container.preferences) }
+            // 校正旧版本遗留的「1 页」章节：只查 page_count=1 的记录，后台执行不阻塞启动。
             launch { container.pageCountAudit.runIfNeeded() }
         }
     }

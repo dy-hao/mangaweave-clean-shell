@@ -4,7 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", null, 11) {
+class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", null, 14) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -106,7 +106,11 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
                 last_error TEXT NOT NULL DEFAULT '',
                 last_used_at INTEGER NOT NULL DEFAULT 0,
                 last_ok_at INTEGER NOT NULL DEFAULT 0,
-                created_at INTEGER NOT NULL
+                created_at INTEGER NOT NULL,
+                verify_state TEXT NOT NULL DEFAULT 'none',
+                verify_at INTEGER NOT NULL DEFAULT 0,
+                verify_ua TEXT NOT NULL DEFAULT '',
+                verify_cookie TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent(),
         )
@@ -174,7 +178,27 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
             )
             """.trimIndent(),
         )
+        db.execSQL(
+            """
+            CREATE TABLE download(
+                chapter_id INTEGER PRIMARY KEY,
+                entry_id INTEGER NOT NULL,
+                work_id TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                chapter_url TEXT NOT NULL,
+                chapter_title TEXT NOT NULL DEFAULT '',
+                dir TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'queued',
+                total INTEGER NOT NULL DEFAULT 0,
+                done INTEGER NOT NULL DEFAULT 0,
+                error TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
         db.execSQL("CREATE INDEX idx_entry_work ON source_entry(work_id)")
+        db.execSQL("CREATE INDEX idx_download_work ON download(work_id)")
         db.execSQL("CREATE INDEX idx_chapter_entry ON chapter(entry_id)")
         db.execSQL("CREATE INDEX idx_history_time ON history(read_at DESC)")
         db.execSQL("CREATE INDEX idx_history_work ON history(work_id, read_at DESC)")
@@ -220,7 +244,6 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
             db.execSQL("ALTER TABLE source ADD COLUMN last_used_at INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE source ADD COLUMN last_ok_at INTEGER NOT NULL DEFAULT 0")
         }
-        // 这里只创建收藏更新检测表，不写入任何来源目录或远端同步元数据。
         if (oldVersion < 11) {
             // 收藏更新检测：每个作品一行，记录本机最近一次看到的章节签名。
             // 打开详情即视为「已读」，new_count 清零；旧库升级不预置数据。
@@ -245,6 +268,49 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
                 )
                 """.trimIndent(),
             )
+        }
+        if (oldVersion < 12) {
+            // 章节离线下载：每章一行元数据，图片本身按页存放在 files/downloads/<work>/<chapter>/。
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS download(
+                    chapter_id INTEGER PRIMARY KEY,
+                    entry_id INTEGER NOT NULL,
+                    work_id TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    chapter_url TEXT NOT NULL,
+                    chapter_title TEXT NOT NULL DEFAULT '',
+                    dir TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'queued',
+                    total INTEGER NOT NULL DEFAULT 0,
+                    done INTEGER NOT NULL DEFAULT 0,
+                    error TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_download_work ON download(work_id)")
+        }
+        if (oldVersion < 13) {
+            // 人工过盾会话：状态、时间、真实 WebView UA 与 Cookie 一起持久化。
+            // 编辑规则只改 rule_json 等列，不会清掉这里的验证材料。
+            val columns = mutableSetOf<String>()
+            db.rawQuery("PRAGMA table_info(source)", null).use { cursor ->
+                while (cursor.moveToNext()) columns.add(cursor.getString(1))
+            }
+            if ("verify_state" !in columns) {
+                db.execSQL("ALTER TABLE source ADD COLUMN verify_state TEXT NOT NULL DEFAULT 'none'")
+            }
+            if ("verify_at" !in columns) {
+                db.execSQL("ALTER TABLE source ADD COLUMN verify_at INTEGER NOT NULL DEFAULT 0")
+            }
+            if ("verify_ua" !in columns) {
+                db.execSQL("ALTER TABLE source ADD COLUMN verify_ua TEXT NOT NULL DEFAULT ''")
+            }
+            if ("verify_cookie" !in columns) {
+                db.execSQL("ALTER TABLE source ADD COLUMN verify_cookie TEXT NOT NULL DEFAULT ''")
+            }
         }
     }
 }

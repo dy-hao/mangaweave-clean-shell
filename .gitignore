@@ -4,6 +4,9 @@
 build/
 local.properties
 
+# 固定发布签名密钥（从本机 debug keystore 复制，不随仓库分发）
+signing/
+
 # Android packaging & native intermediate artifacts
 *.apk
 *.aab
@@ -19,6 +22,9 @@ captures/
 # Local debug evidence (adb/uiautomator UI dumps, page-cache dumps)
 probe/
 artifacts/
+
+# IDE / agent-local workspace data
+.trae/
 
 # Generated local-demo images (regenerate with fixture/make_images.ps1)
 fixture/_images/

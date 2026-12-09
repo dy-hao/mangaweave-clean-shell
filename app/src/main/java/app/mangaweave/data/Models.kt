@@ -91,6 +91,14 @@ data class SourceInfo(
     val lastOkAt: Long = 0,
     val createdAt: Long = 0,
     val workCount: Int = 0,
+    /** none / verified / expired；与验证 Cookie、UA 一起持久化，编辑规则不清空。 */
+    val verifyState: String = "none",
+    /** 最近一次人工验证成功的时间（毫秒）；0 表示从未验证。 */
+    val verifyAt: Long = 0,
+    /** 通过验证的 WebView UA；页面与图片请求都复用它。 */
+    val verifyUa: String = "",
+    /** 通过验证时 CookieManager 返回的完整 Cookie 头。 */
+    val verifyCookie: String = "",
 )
 
 data class MigrationLog(

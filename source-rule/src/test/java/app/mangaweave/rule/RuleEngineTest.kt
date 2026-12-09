@@ -514,6 +514,58 @@ class RuleEngineTest {
     }
 
     @Test
+    fun `章节首屏 404 标记为地址失效而不是网络错误`() = runBlocking {
+        val fetcher = ChapterFetcher(emptyMap())
+        val error = try {
+            RuleEngine(RuleParser.parse(pagingRule(withTotal = false)), fetcher)
+                .gallery("http://fixture.test/read/missing/")
+            null
+        } catch (t: Throwable) {
+            t
+        }
+        assertTrue("expected StaleChapterException, was $error", error is StaleChapterException)
+        assertTrue(RequestGuard.isStaleAddressError(error!!))
+    }
+
+    @Test
+    fun `强制刷新跳过首屏和后续页缓存并重新请求`() = runBlocking {
+        val fetcher = ChapterFetcher(
+            mapOf(
+                "http://fixture.test/read/9/" to chapterPage(listOf("/img/new-1.png"), "1/2"),
+                "http://fixture.test/read/9-p2/" to chapterPage(listOf("/img/new-2.png"), "2/2"),
+            ),
+        )
+        var loads = 0
+        val store = object : GalleryPageStore {
+            override suspend fun load(chapterUrl: String, page: Int): CachedGalleryPage? {
+                loads++
+                return CachedGalleryPage(
+                    images = listOf("http://fixture.test/img/old-$page.png"),
+                    totalPages = if (page == 1) 2 else null,
+                )
+            }
+
+            override suspend fun save(
+                chapterUrl: String,
+                page: Int,
+                images: List<String>,
+                totalPages: Int?,
+            ) = Unit
+        }
+        val gallery = RuleEngine(RuleParser.parse(pagingRule()), fetcher, pageStore = store)
+            .gallery("http://fixture.test/read/9/", forceRefresh = true)
+        assertEquals(0, loads)
+        assertEquals(2, fetcher.requested.size)
+        assertEquals(
+            listOf(
+                "http://fixture.test/img/new-1.png",
+                "http://fixture.test/img/new-2.png",
+            ),
+            gallery.images,
+        )
+    }
+
+    @Test
     fun `末页之后的 404 视为正常结束`() = runBlocking {
         val fetcher = ChapterFetcher(
             mapOf(

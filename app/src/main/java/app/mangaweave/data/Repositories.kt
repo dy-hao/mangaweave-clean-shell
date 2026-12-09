@@ -65,7 +65,7 @@ class SourceRepository(private val db: MangaDb) {
             put("last_used_at", lastUsedAt)
             put("last_ok_at", lastOkAt)
         }
-        // 先 UPDATE 再 INSERT：不用 REPLACE，避免把本次未写入的列重置成默认值。
+        // 先 UPDATE 再 INSERT：不用 REPLACE，避免把验证状态等未包含在本次写入里的列重置为默认值。
         val updated = db.writableDatabase.update("source", values, "id=?", arrayOf(source.id))
         if (updated == 0) {
             values.put("id", source.id)
@@ -96,6 +96,32 @@ class SourceRepository(private val db: MangaDb) {
             }?.let { return it }
         }
         return null
+    }
+
+    /** 保存人工验证成功的完整会话；Cookie 与 UA 必须成对更新。 */
+    fun setVerification(id: String, cookie: String, userAgent: String, at: Long = System.currentTimeMillis()) {
+        db.writableDatabase.execSQL(
+            "UPDATE source SET verify_state='verified', verify_at=?, verify_cookie=?, verify_ua=? WHERE id=?",
+            arrayOf(at, cookie, userAgent, id),
+        )
+        invalidate()
+    }
+
+    /** 403 / cf-mitigated 后标记失效，但保留旧材料便于排查；下次成功验证会整体覆盖。 */
+    fun markVerificationExpired(id: String) {
+        db.writableDatabase.execSQL(
+            "UPDATE source SET verify_state='expired' WHERE id=? AND verify_state='verified'",
+            arrayOf(id),
+        )
+        invalidate()
+    }
+
+    fun clearVerification(id: String) {
+        db.writableDatabase.execSQL(
+            "UPDATE source SET verify_state='none', verify_at=0, verify_cookie='', verify_ua='' WHERE id=?",
+            arrayOf(id),
+        )
+        invalidate()
     }
 
     fun setEnabled(id: String, enabled: Boolean) {
@@ -218,6 +244,10 @@ class SourceRepository(private val db: MangaDb) {
         lastUsedAt = c.long("last_used_at"),
         lastOkAt = c.long("last_ok_at"),
         createdAt = c.long("created_at"),
+        verifyState = c.strOr("verify_state", "none"),
+        verifyAt = c.longOr("verify_at"),
+        verifyUa = c.strOr("verify_ua"),
+        verifyCookie = c.strOr("verify_cookie"),
     )
 }
 

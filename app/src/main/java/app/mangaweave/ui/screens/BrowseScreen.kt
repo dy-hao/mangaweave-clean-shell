@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,10 +59,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +76,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.mangaweave.data.BrowseSession
+import app.mangaweave.net.SourceVerificationState
 import app.mangaweave.rule.ListItem
 import app.mangaweave.ui.components.AppSearchField
 import app.mangaweave.ui.components.CoverImage
@@ -104,6 +108,7 @@ fun BrowseScreen(
     onBack: () -> Unit,
     onOpenEntry: (Long) -> Unit,
     onToast: (String) -> Unit,
+    onVerify: (String, String) -> Unit = { _, _ -> },
 ) {
     val app = rememberApp()
     val scope = rememberCoroutineScope()
@@ -137,6 +142,12 @@ fun BrowseScreen(
     var skipInitialLoad by remember(sourceId) { mutableStateOf(saved != null) }
     var leaving by remember { mutableStateOf(false) }
     val hasCategories = remember(sourceId) { app.container.gateway.supportsCategories(sourceId) }
+    val verificationVersion by app.container.gateway.verification.version.collectAsStateWithLifecycle()
+    val verificationState = app.container.gateway.verificationState(sourceId)
+    val showVerifyAction = app.container.gateway.supportsManualVerification(sourceId) ||
+        verificationState.status != SourceVerificationState.STATUS_UNVERIFIED ||
+        error?.contains("verification", ignoreCase = true) == true ||
+        error?.contains("人工验证") == true
 
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 56.dp
     val title = sourceTitle.ifBlank { source?.name.orEmpty().ifBlank { "浏览源" } }
@@ -186,6 +197,16 @@ fun BrowseScreen(
     LaunchedEffect(sourceId) {
         // 有快照且分类已拿到时不再重复请求分类接口。
         if (saved == null || categories.isEmpty()) loadCategories()
+    }
+
+    // 从验证页返回且状态更新后，清掉旧失败并重新请求当前列表；首次组合不重复加载。
+    var lastVerificationVersion by remember(sourceId) { mutableLongStateOf(verificationVersion) }
+    LaunchedEffect(verificationVersion) {
+        if (verificationVersion != lastVerificationVersion) {
+            lastVerificationVersion = verificationVersion
+            error = null
+            if (page > 1) page = 1 else reloadKey++
+        }
     }
 
     /** 切换「最新更新 / 某个分类」：立刻清空旧列表，回到第 1 页，避免旧内容挂在新标题下。 */
@@ -419,6 +440,23 @@ fun BrowseScreen(
                 }
             },
             actions = {
+                if (showVerifyAction) {
+                    IconButton(onClick = {
+                        val target = categoryUrl
+                            ?: app.container.gateway.siteOf(sourceId)?.indexUrl
+                        onVerify(sourceId, verificationStartUrl(target))
+                    }) {
+                        Icon(
+                            Icons.Rounded.VerifiedUser,
+                            contentDescription = "验证这个源",
+                            tint = if (verificationState.status == SourceVerificationState.STATUS_INVALID) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                LocalContentColor.current
+                            },
+                        )
+                    }
+                }
                 if (hasCategories) {
                     IconButton(onClick = { filterOpen = true }) {
                         Icon(

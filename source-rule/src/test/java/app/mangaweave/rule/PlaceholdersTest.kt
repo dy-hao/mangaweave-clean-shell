@@ -77,7 +77,7 @@ class PlaceholdersTest {
     }
 
     @Test
-    fun `分页列表规则可被解析`() {
+    fun `bilibili 风格规则可被解析`() {
         val sample = """
             {
               "site": {

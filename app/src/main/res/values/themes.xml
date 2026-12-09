@@ -14,6 +14,9 @@
     <!-- Android 12+ 系统启动页 + core-splashscreen 低版本回退（跟随系统深浅色） -->
     <style name="Theme.MangaWeave.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">#F7F6FB</item>
+        <item name="splashDisc">#5B4BE0</item>
+        <item name="splashRing">#7B6BFF</item>
+        <item name="splashAccent">#FF9A7B</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
         <item name="windowSplashScreenAnimationDuration">500</item>
         <!-- Android 12+ 由平台直接读取这两个属性；显式写 android: 版本，
@@ -24,8 +27,6 @@
         <item name="postSplashScreenTheme">@style/Theme.MangaWeave</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
         <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
     </style>
 
@@ -55,6 +56,9 @@
 
     <style name="Theme.MangaWeave.Splash.Light" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">#F7F6FB</item>
+        <item name="splashDisc">#5B4BE0</item>
+        <item name="splashRing">#7B6BFF</item>
+        <item name="splashAccent">#FF9A7B</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
         <item name="windowSplashScreenAnimationDuration">500</item>
         <!-- Android 12+ 由平台直接读取这两个属性；显式写 android: 版本，
@@ -72,6 +76,9 @@
 
     <style name="Theme.MangaWeave.Splash.Dark" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">#0E0D13</item>
+        <item name="splashDisc">#5B4BE0</item>
+        <item name="splashRing">#7B6BFF</item>
+        <item name="splashAccent">#FF9A7B</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
         <item name="windowSplashScreenAnimationDuration">500</item>
         <!-- Android 12+ 由平台直接读取这两个属性；显式写 android: 版本，
@@ -85,5 +92,115 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
+    </style>
+
+    <!--
+      各配色的启动页主题：Android 12+ 的系统启动窗口直接读取入口 Activity 的 manifest 主题，
+      因此每个配色入口 Activity 各绑定一个主题，保证冷启动动画颜色与当前配色一致。
+    -->
+    <style name="Theme.MangaWeave.Splash.Iris" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_window_background</item>
+        <item name="splashDisc">#5B4BE0</item>
+        <item name="splashRing">#7B6BFF</item>
+        <item name="splashAccent">#FF9A7B</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="windowSplashScreenAnimationDuration">500</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="android:windowSplashScreenAnimationDuration">500</item>
+        <item name="android:windowSplashScreenBehavior" tools:targetApi="tiramisu">icon_preferred</item>
+        <item name="postSplashScreenTheme">@style/Theme.MangaWeave</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
+    </style>
+
+    <style name="Theme.MangaWeave.Splash.Sunset" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_window_background</item>
+        <item name="splashDisc">#E0562D</item>
+        <item name="splashRing">#F2835A</item>
+        <item name="splashAccent">#7C5CFF</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="windowSplashScreenAnimationDuration">500</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="android:windowSplashScreenAnimationDuration">500</item>
+        <item name="android:windowSplashScreenBehavior" tools:targetApi="tiramisu">icon_preferred</item>
+        <item name="postSplashScreenTheme">@style/Theme.MangaWeave</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
+    </style>
+
+    <style name="Theme.MangaWeave.Splash.Teal" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_window_background</item>
+        <item name="splashDisc">#0E8A6C</item>
+        <item name="splashRing">#2FB99A</item>
+        <item name="splashAccent">#2563EB</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="windowSplashScreenAnimationDuration">500</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="android:windowSplashScreenAnimationDuration">500</item>
+        <item name="android:windowSplashScreenBehavior" tools:targetApi="tiramisu">icon_preferred</item>
+        <item name="postSplashScreenTheme">@style/Theme.MangaWeave</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
+    </style>
+
+    <style name="Theme.MangaWeave.Splash.Rose" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_window_background</item>
+        <item name="splashDisc">#D6336C</item>
+        <item name="splashRing">#EC5C8B</item>
+        <item name="splashAccent">#7C5CFF</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="windowSplashScreenAnimationDuration">500</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
+        <item name="android:windowSplashScreenAnimationDuration">500</item>
+        <item name="android:windowSplashScreenBehavior" tools:targetApi="tiramisu">icon_preferred</item>
+        <item name="postSplashScreenTheme">@style/Theme.MangaWeave</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
+    </style>
+
+    <!-- 每套配色的启动动画颜色覆盖层；MainActivity 在 installSplashScreen 之前应用。 -->
+    <style name="ThemeOverlay.MangaWeave.Splash.Iris.Light" parent="">
+        <item name="splashDisc">#5B4BE0</item>
+        <item name="splashRing">#7B6BFF</item>
+        <item name="splashAccent">#FF9A7B</item>
+    </style>
+    <style name="ThemeOverlay.MangaWeave.Splash.Iris.Dark" parent="">
+        <item name="splashDisc">#5B4BE0</item>
+        <item name="splashRing">#7B6BFF</item>
+        <item name="splashAccent">#FF9A7B</item>
+    </style>
+    <style name="ThemeOverlay.MangaWeave.Splash.Sunset.Light" parent="">
+        <item name="splashDisc">#E0562D</item>
+        <item name="splashRing">#F2835A</item>
+        <item name="splashAccent">#7C5CFF</item>
+    </style>
+    <style name="ThemeOverlay.MangaWeave.Splash.Sunset.Dark" parent="">
+        <item name="splashDisc">#E0562D</item>
+        <item name="splashRing">#F2835A</item>
+        <item name="splashAccent">#C9B4FF</item>
+    </style>
+    <style name="ThemeOverlay.MangaWeave.Splash.Teal.Light" parent="">
+        <item name="splashDisc">#0E8A6C</item>
+        <item name="splashRing">#2FB99A</item>
+        <item name="splashAccent">#2563EB</item>
+    </style>
+    <style name="ThemeOverlay.MangaWeave.Splash.Teal.Dark" parent="">
+        <item name="splashDisc">#0E8A6C</item>
+        <item name="splashRing">#2FB99A</item>
+        <item name="splashAccent">#A8C7FF</item>
+    </style>
+    <style name="ThemeOverlay.MangaWeave.Splash.Rose.Light" parent="">
+        <item name="splashDisc">#D6336C</item>
+        <item name="splashRing">#EC5C8B</item>
+        <item name="splashAccent">#7C5CFF</item>
+    </style>
+    <style name="ThemeOverlay.MangaWeave.Splash.Rose.Dark" parent="">
+        <item name="splashDisc">#D6336C</item>
+        <item name="splashRing">#EC5C8B</item>
+        <item name="splashAccent">#C9B4FF</item>
     </style>
 </resources>
