@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "site": {
+    "name": "92漫画",
+    "domain": "www.92mh.com",
+    "displayMode": "collection",
+    "indexUrl": "https://www.92mh.com/list_{page:1}/",
+    "latestUrl": "https://www.92mh.com/list_{page:1}/",
+    "headers": {
+      "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
+      "accept-language": "zh-CN,zh;q=0.9",
+      "referer": "https://www.92mh.com/"
+    },
+    "flags": ["userAgentMobile"],
+    "searchUrl": "http://api.92mh.com/comic/search?keywords={keyword:}&page={page:1}",
+    "searchRule": {
+      "item": {"selector": "$.items[*]"},
+      "title": {"selector": "$.name"},
+      "cover": {"selector": "$.coverUrl"},
+      "url": {"selector": "$.uri", "regex": "^/", "replacement": "https://www.92mh.com/"},
+      "author": {"selector": "$.author"}
+    },
+    "indexRule": {
+      "item": {"selector": "li.list-comic"},
+      "idCode": {"selector": "a.comic_img", "function": "attr", "param": "href", "regex": "/manhua/(\\d+)/"},
+      "title": {"selector": ".comic_list_det h3 a", "function": "text"},
+      "cover": {"selector": "a.comic_img img", "function": "attr", "param": "src,data-src"},
+      "url": {"selector": "a.comic_img", "function": "attr", "param": "href"},
+      "author": {"selector": ".comic_list_det p:eq(0)", "function": "text", "regex": "作者[：:](.+)"},
+      "category": {"selector": ".comic_list_det p:eq(1)", "function": "text", "regex": "类型[：:](.+)"},
+      "published": {"selector": ".comic_list_det p:eq(2)", "function": "text", "regex": "状态[：:](.+)"}
+    },
+    "detailRule": {
+      "title": {"selector": ".comic_deCon h1", "function": "text"},
+      "cover": {"selector": ".comic_i_img img", "function": "attr", "param": "src,data-src"},
+      "author": {"selector": ".comic_deCon_liO li:eq(0)", "function": "text", "regex": "作者[：:](.+)"},
+      "category": {"selector": ".comic_deCon_liO li:eq(3)", "function": "text", "regex": "类型[：:](.+)"},
+      "description": {"selector": ".comic_deCon_d", "function": "text"},
+      "chapterRule": {
+        "item": {"selector": "#chapter-list-1 li"},
+        "title": {"selector": ".list_con_zj", "function": "text"},
+        "url": {
+          "selector": "a",
+          "function": "attr",
+          "param": "href",
+          "regex": "^https?://www\\.92mh\\.com/(.+)$",
+          "replacement": "http://h5.92mh.com/$1"
+        }
+      }
+    },
+    "galleryRule": {
+      "item": {"selector": "#images img"},
+      "image": {
+        "selector": "this",
+        "function": "attr(src).replace(css100.alltucdn.cc,pic92.tingliu.cc)",
+        "param": "src,data-src"
+      },
+      "totalPages": {"selector": "#images p", "function": "text"},
+      "chapterPageUrl": "http://h5.92mh.com/manhua/{urlPath:2}/{chapterSlugBase}-{page:1}.html"
+    },
+    "ext": {
+      "id": "mh92",
+      "version": 1,
+      "note": "92mh.com：首访部分地址返回 403+Set-Cookie+JS 跳转，规则引擎会带 Cookie 原址重试；阅读页正文图片由 chapter.js 注入 #images，需 WebView 渲染。移动 UA 用于通过站点的 phone 检测。"
+    }
+  }
+}

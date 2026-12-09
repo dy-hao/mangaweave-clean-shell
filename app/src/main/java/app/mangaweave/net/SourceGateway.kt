@@ -39,6 +39,10 @@ class SourceGateway(
     private val forceGalleryRefresh = ConcurrentHashMap.newKeySet<String>()
     val verification = SourceVerificationStore(context, sources)
     private val defaultClient by lazy { OkHttpFetcher.newClient() }
+    /** 自有更新服务器固定直连，不继承系统代理。 */
+    private val updateClient by lazy {
+        OkHttpFetcher.newClient().newBuilder().proxy(java.net.Proxy.NO_PROXY).build()
+    }
 
     /**
      * 全源共用一个渲染器：WebView 仅能跑在主线程，跨 gallery 复用可避免重复创建。
@@ -204,6 +208,30 @@ class SourceGateway(
     suspend fun fetchRaw(url: String, headers: Map<String, String> = emptyMap(), charset: String? = null): String {
         val response = OkHttpFetcher(defaultClient).fetch(
             FetchRequest(url = url, headers = headers, charset = charset),
+        )
+        if (response.status >= 400) throw RuleException("fetch", null, "HTTP ${response.status}：$url")
+        return response.body
+    }
+
+    /** 收藏更新检测：向自有服务器发合并 JSON 请求，不经过任何源的 Cookie/规则。 */
+    suspend fun postJson(
+        url: String,
+        json: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 18_000,
+    ): String {
+        val response = OkHttpFetcher(updateClient).fetch(
+            FetchRequest(
+                url = url,
+                method = "POST",
+                headers = headers + mapOf(
+                    "content-type" to "application/json; charset=utf-8",
+                    "accept" to "application/json",
+                ),
+                body = json,
+                bodyType = "json",
+                timeoutMs = timeoutMs,
+            ),
         )
         if (response.status >= 400) throw RuleException("fetch", null, "HTTP ${response.status}：$url")
         return response.body

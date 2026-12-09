@@ -340,6 +340,21 @@ class PreferencesRepository(context: Context) {
     /** 自动翻页间隔（毫秒），滑杆支持 3–30 秒、0.1 秒步进。 */
     val autoTurnIntervalMs: StateFlow<Int> = _autoTurnIntervalSeconds.asStateFlow()
 
+    /** 远程源同步：启动时与每 6 小时检查一次 feed，默认开启。 */
+    private val _autoSyncEnabled = MutableStateFlow(prefs.getBoolean(KEY_AUTO_SYNC_ENABLED, true))
+    val autoSyncEnabled: StateFlow<Boolean> = _autoSyncEnabled.asStateFlow()
+
+    private val _feedUrl = MutableStateFlow(
+        prefs.getString(KEY_FEED_URL, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_FEED_URL,
+    )
+    val feedUrl: StateFlow<String> = _feedUrl.asStateFlow()
+
+    private val _lastSyncAt = MutableStateFlow(prefs.getLong(KEY_LAST_SYNC_AT, 0L))
+    val lastSyncAt: StateFlow<Long> = _lastSyncAt.asStateFlow()
+
+    private val _lastSyncStatus = MutableStateFlow(prefs.getString(KEY_LAST_SYNC_STATUS, null).orEmpty())
+    val lastSyncStatus: StateFlow<String> = _lastSyncStatus.asStateFlow()
+
     /** 收藏更新检测：默认开启；只在书架可见时低频执行，不阻塞启动。 */
     private val _updatesEnabled = MutableStateFlow(prefs.getBoolean(KEY_UPDATES_ENABLED, true))
     val updatesEnabled: StateFlow<Boolean> = _updatesEnabled.asStateFlow()
@@ -540,6 +555,28 @@ class PreferencesRepository(context: Context) {
         return decodeAutoTurnIntervalMs(raw, schema)
     }
 
+    fun setAutoSyncEnabled(value: Boolean) {
+        if (_autoSyncEnabled.value == value) return
+        prefs.edit().putBoolean(KEY_AUTO_SYNC_ENABLED, value).apply()
+        _autoSyncEnabled.value = value
+    }
+
+    fun setFeedUrl(url: String) {
+        val clean = url.trim().ifBlank { DEFAULT_FEED_URL }
+        if (_feedUrl.value == clean) return
+        prefs.edit().putString(KEY_FEED_URL, clean).apply()
+        _feedUrl.value = clean
+    }
+
+    fun recordSyncResult(at: Long, status: String) {
+        prefs.edit()
+            .putLong(KEY_LAST_SYNC_AT, at)
+            .putString(KEY_LAST_SYNC_STATUS, status)
+            .apply()
+        _lastSyncAt.value = at
+        _lastSyncStatus.value = status
+    }
+
     fun setUpdatesEnabled(value: Boolean) {
         if (_updatesEnabled.value == value) return
         prefs.edit().putBoolean(KEY_UPDATES_ENABLED, value).apply()
@@ -609,6 +646,18 @@ class PreferencesRepository(context: Context) {
         prefs.edit().putBoolean(KEY_PAGE_AUDIT_DONE, true).apply()
     }
 
+    /** 由 feed 地址推导更新检测地址：同目录下的 updates。 */
+    fun updatesUrl(): String = updatesUrlFor(_feedUrl.value)
+
+    /** 用户主动删除的内置源 key：覆盖安装后不再自动补回；卸载重装随偏好清空。 */
+    fun builtinDismissedKeys(): Set<String> =
+        prefs.getStringSet(KEY_BUILTIN_DISMISSED, emptySet())?.toSet().orEmpty()
+
+    fun dismissBuiltin(key: String) {
+        if (key.isBlank()) return
+        prefs.edit().putStringSet(KEY_BUILTIN_DISMISSED, builtinDismissedKeys() + key).apply()
+    }
+
     /** 作品级阅读模式；未单独设置过则回落到全局默认。 */
     fun readerModeFor(workId: String): ReaderMode {
         val saved = prefs.getString("$KEY_WORK_MODE_PREFIX$workId", null) ?: return _defaultReaderMode.value
@@ -629,6 +678,13 @@ class PreferencesRepository(context: Context) {
         "reader_long_press_${cell.name.lowercase()}"
 
     companion object {
+        /** 线上远程源 feed；同步成功后由服务器 rebuild 更新。 */
+        const val DEFAULT_FEED_URL =
+            "http://8.163.96.182:8080/r/f48529f657e2028878dd24ed042a7aaf/feed.json"
+
+        /** 自动同步的最小间隔（6 小时）。 */
+        const val AUTO_SYNC_INTERVAL_MS = 6L * 60 * 60 * 1000
+
         /** 收藏更新自动检测的最小间隔（30 分钟）。 */
         const val UPDATE_CHECK_INTERVAL_MS = 30L * 60 * 1000
 
@@ -644,6 +700,17 @@ class PreferencesRepository(context: Context) {
         private const val KEY_AUTO_TURN_INTERVAL_SCHEMA = "reader_auto_turn_interval_schema"
         private const val AUTO_TURN_INTERVAL_SCHEMA_MS = 2
 
+        fun updatesUrlFor(feedUrl: String): String {
+            val clean = feedUrl.trim()
+            if (clean.isEmpty()) return ""
+            val slash = clean.lastIndexOf('/')
+            return if (slash > 0) clean.substring(0, slash) + "/updates" else clean
+        }
+
+        private const val KEY_AUTO_SYNC_ENABLED = "remote_auto_sync_enabled"
+        private const val KEY_FEED_URL = "remote_feed_url"
+        private const val KEY_LAST_SYNC_AT = "remote_last_sync_at"
+        private const val KEY_LAST_SYNC_STATUS = "remote_last_sync_status"
         private const val KEY_UPDATES_ENABLED = "favorite_updates_enabled"
         private const val KEY_LAST_UPDATE_CHECK_AT = "favorite_updates_last_check_at"
         private const val KEY_LAST_UPDATE_CHECK_STATUS = "favorite_updates_last_check_status"
@@ -673,6 +740,7 @@ class PreferencesRepository(context: Context) {
         const val KEY_WORK_MODE_PREFIX = "reader_mode_work_"
         const val KEY_RECENT_PREFIX = "recent_search_"
         const val KEY_PAGE_AUDIT_DONE = "page_count_audit_v1_done"
+        const val KEY_BUILTIN_DISMISSED = "builtin_dismissed_keys"
         const val MAX_RECENT_SEARCHES = 8
     }
 }

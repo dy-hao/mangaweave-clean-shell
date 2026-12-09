@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "site": {
+    "name": "腾讯动漫",
+    "domain": "ac.qq.com",
+    "displayMode": "collection",
+    "indexUrl": "https://ac.qq.com/Comic/all/page/{page:0}/search/time",
+    "latestUrl": "https://ac.qq.com/Comic/all/page/{page:0}/search/time",
+    "searchUrl": "https://m.ac.qq.com/search/result?word={keyword:}&page={page:1}",
+    "searchRule": {
+      "headers": {
+        "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
+        "accept-language": "zh-CN,zh;q=0.9"
+      },
+      "item": {
+        "selector": "ul#lst_searchResult > li.comic-item"
+      },
+      "title": {
+        "selector": ".comic-title",
+        "function": "text"
+      },
+      "cover": {
+        "selector": "img.cover-image",
+        "function": "attr",
+        "param": "src"
+      },
+      "url": {
+        "selector": "a.comic-link",
+        "function": "attr",
+        "param": "href",
+        "regex": "/comic/index/id/(\\d+)",
+        "replacement": "https://ac.qq.com/Comic/ComicInfo/id/$1"
+      }
+    },
+    "headers": {
+      "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      "accept-language": "zh-CN,zh;q=0.9",
+      "referer": "https://ac.qq.com/"
+    },
+    "indexRule": {
+      "item": {
+        "selector": "li.ret-search-item"
+      },
+      "title": {
+        "selector": "a.mod-cover-list-thumb",
+        "function": "attr",
+        "param": "title"
+      },
+      "cover": {
+        "selector": "img",
+        "function": "attr",
+        "param": "data-original"
+      },
+      "url": {
+        "selector": "a.mod-cover-list-thumb",
+        "function": "attr",
+        "param": "href"
+      }
+    },
+    "detailRule": {
+      "title": {
+        "selector": ".works-intro-title",
+        "function": "text"
+      },
+      "cover": {
+        "selector": ".works-cover img",
+        "function": "attr",
+        "param": "src"
+      },
+      "description": {
+        "selector": ".works-intro-short",
+        "function": "text"
+      },
+      "chapterRule": {
+        "item": {
+          "selector": "ol.chapter-page-all a[href*=\"/ComicView/index/id/\"]"
+        },
+        "title": {
+          "selector": "this",
+          "function": "text"
+        },
+        "url": {
+          "selector": "this",
+          "function": "attr",
+          "param": "href"
+        }
+      }
+    },
+    "galleryRule": {
+      "headers": {
+        "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"
+      },
+      "item": {
+        "selector": "img.comic-pic"
+      },
+      "image": {
+        "selector": "this",
+        "function": "attr",
+        "param": "src"
+      }
+    },
+    "flags": [
+      "jsNeededGallery",
+      "scrollGallery"
+    ],
+    "ext": {
+      "id": "tencentcomic",
+      "version": 1,
+      "note": "腾讯动漫 ac.qq.com。列表页必须用桌面 UA：规则故意不写 user-agent，OkHttp 默认 okhttp/x 会拿到桌面版 HTML；写成手机 UA 会变成 APP 下载壳。列表每页 12 部、共约 292 页，地址 /Comic/all/page/N/search/time。详情 64 话 SSR。阅读页图片由 JS 注入，用 WebView(mobile UA) 渲染 + 滚动加载，取 img.comic-pic；图片 CDN manhua.acimg.cn 无需 Referer。注意：每部作品带「可试读至第 N 话」限制，最新若干话为 VIP，免费章节可完整阅读。"
+    },
+    "category": {
+      "items": [
+        {
+          "title": "恋爱",
+          "url": "https://ac.qq.com/Comic/all/theme/105/page/{page:1}"
+        },
+        {
+          "title": "玄幻",
+          "url": "https://ac.qq.com/Comic/all/theme/101/page/{page:1}"
+        },
+        {
+          "title": "异能",
+          "url": "https://ac.qq.com/Comic/all/theme/103/page/{page:1}"
+        },
+        {
+          "title": "恐怖",
+          "url": "https://ac.qq.com/Comic/all/theme/110/page/{page:1}"
+        },
+        {
+          "title": "剧情",
+          "url": "https://ac.qq.com/Comic/all/theme/106/page/{page:1}"
+        },
+        {
+          "title": "科幻",
+          "url": "https://ac.qq.com/Comic/all/theme/108/page/{page:1}"
+        },
+        {
+          "title": "悬疑",
+          "url": "https://ac.qq.com/Comic/all/theme/112/page/{page:1}"
+        },
+        {
+          "title": "奇幻",
+          "url": "https://ac.qq.com/Comic/all/theme/102/page/{page:1}"
+        },
+        {
+          "title": "冒险",
+          "url": "https://ac.qq.com/Comic/all/theme/104/page/{page:1}"
+        },
+        {
+          "title": "犯罪",
+          "url": "https://ac.qq.com/Comic/all/theme/111/page/{page:1}"
+        },
+        {
+          "title": "动作",
+          "url": "https://ac.qq.com/Comic/all/theme/109/page/{page:1}"
+        },
+        {
+          "title": "日常",
+          "url": "https://ac.qq.com/Comic/all/theme/113/page/{page:1}"
+        },
+        {
+          "title": "竞技",
+          "url": "https://ac.qq.com/Comic/all/theme/114/page/{page:1}"
+        },
+        {
+          "title": "武侠",
+          "url": "https://ac.qq.com/Comic/all/theme/115/page/{page:1}"
+        },
+        {
+          "title": "历史",
+          "url": "https://ac.qq.com/Comic/all/theme/116/page/{page:1}"
+        },
+        {
+          "title": "战争",
+          "url": "https://ac.qq.com/Comic/all/theme/117/page/{page:1}"
+        }
+      ]
+    }
+  }
+}

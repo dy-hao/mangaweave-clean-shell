@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 1,
+  "site": {
+    "name": "优酷漫画",
+    "domain": "m.ykmh.net",
+    "displayMode": "collection",
+    "indexUrl": "https://m.ykmh.net/list/lianzai/{page:1}/",
+    "searchUrl": "https://m.ykmh.net/search/?keywords={keyword:}&page={page:1}",
+    "headers": {
+      "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
+      "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
+      "accept-language": "zh-CN,zh;q=0.9",
+      "referer": "https://m.ykmh.net/",
+      "sec-ch-ua-platform-version": "\"19.0.0\""
+    },
+    "flags": [
+      "jsNeededList",
+      "jsNeededSearch",
+      "jsNeededCategory",
+      "jsNeededCategoryList",
+      "jsNeededDetail",
+      "jsNeededGallery",
+      "scrollGallery"
+    ],
+    "category": {
+      "items": [
+        { "title": "进度 · 连载中", "url": "https://m.ykmh.net/list/lianzai/{page:1}/" },
+        { "title": "进度 · 已完结", "url": "https://m.ykmh.net/list/wanjie/{page:1}/" },
+        { "title": "排序 · 最近更新（连载）", "url": "https://m.ykmh.net/list/lianzai/update/{page:1}/" },
+        { "title": "排序 · 点击量（连载）", "url": "https://m.ykmh.net/list/lianzai/click/{page:1}/" },
+        { "title": "排序 · 最新发布（连载）", "url": "https://m.ykmh.net/list/lianzai/-post/{page:1}/" },
+        { "title": "读者 · 儿童", "url": "https://m.ykmh.net/list/ertong/{page:1}/" },
+        { "title": "读者 · 少年", "url": "https://m.ykmh.net/list/shaonian/{page:1}/" },
+        { "title": "读者 · 少女", "url": "https://m.ykmh.net/list/shaonv/{page:1}/" },
+        { "title": "读者 · 青年", "url": "https://m.ykmh.net/list/qingnian/{page:1}/" },
+        { "title": "地区 · 日本", "url": "https://m.ykmh.net/list/riben/{page:1}/" },
+        { "title": "地区 · 大陆", "url": "https://m.ykmh.net/list/dalu/{page:1}/" },
+        { "title": "地区 · 香港", "url": "https://m.ykmh.net/list/hongkong/{page:1}/" },
+        { "title": "地区 · 台湾", "url": "https://m.ykmh.net/list/taiwan/{page:1}/" },
+        { "title": "地区 · 欧美", "url": "https://m.ykmh.net/list/oumei/{page:1}/" },
+        { "title": "地区 · 韩国", "url": "https://m.ykmh.net/list/hanguo/{page:1}/" },
+        { "title": "地区 · 其他", "url": "https://m.ykmh.net/list/qita/{page:1}/" },
+        { "title": "题材 · 爱情", "url": "https://m.ykmh.net/list/aiqing/{page:1}/" },
+        { "title": "题材 · 剧情", "url": "https://m.ykmh.net/list/juqing/{page:1}/" },
+        { "title": "题材 · 欢乐向", "url": "https://m.ykmh.net/list/huanlexiang/{page:1}/" },
+        { "title": "题材 · 格斗", "url": "https://m.ykmh.net/list/gedou/{page:1}/" },
+        { "title": "题材 · 科幻", "url": "https://m.ykmh.net/list/kehuan/{page:1}/" },
+        { "title": "题材 · 恐怖", "url": "https://m.ykmh.net/list/kongbu/{page:1}/" },
+        { "title": "题材 · 悬疑", "url": "https://m.ykmh.net/list/xuanyi/{page:1}/" },
+        { "title": "题材 · 冒险", "url": "https://m.ykmh.net/list/maoxian/{page:1}/" },
+        { "title": "题材 · 校园", "url": "https://m.ykmh.net/list/xiaoyuan/{page:1}/" },
+        { "title": "题材 · 治愈", "url": "https://m.ykmh.net/list/zhiyu/{page:1}/" },
+        { "title": "题材 · 恋爱", "url": "https://m.ykmh.net/list/lianai/{page:1}/" },
+        { "title": "题材 · 奇幻", "url": "https://m.ykmh.net/list/qihuan/{page:1}/" },
+        { "title": "题材 · 热血", "url": "https://m.ykmh.net/list/rexue/{page:1}/" },
+        { "title": "题材 · 限制级", "url": "https://m.ykmh.net/list/xianzhiji/{page:1}/" },
+        { "title": "题材 · 魔法", "url": "https://m.ykmh.net/list/mofa/{page:1}/" },
+        { "title": "题材 · 后宫", "url": "https://m.ykmh.net/list/hougong/{page:1}/" },
+        { "title": "题材 · 魔幻", "url": "https://m.ykmh.net/list/mohuan/{page:1}/" },
+        { "title": "题材 · 轻小说", "url": "https://m.ykmh.net/list/qingxiaoshuo/{page:1}/" },
+        { "title": "题材 · 纯爱", "url": "https://m.ykmh.net/list/chunai/{page:1}/" },
+        { "title": "题材 · 战争", "url": "https://m.ykmh.net/list/zhanzheng/{page:1}/" },
+        { "title": "题材 · 武侠", "url": "https://m.ykmh.net/list/wuxia/{page:1}/" },
+        { "title": "题材 · 搞笑", "url": "https://m.ykmh.net/list/gaoxiao/{page:1}/" },
+        { "title": "题材 · 神鬼", "url": "https://m.ykmh.net/list/shengui/{page:1}/" },
+        { "title": "题材 · 竞技", "url": "https://m.ykmh.net/list/jingji/{page:1}/" },
+        { "title": "题材 · 灵异", "url": "https://m.ykmh.net/list/lingyi/{page:1}/" },
+        { "title": "题材 · 百合", "url": "https://m.ykmh.net/list/baihe/{page:1}/" },
+        { "title": "题材 · 运动", "url": "https://m.ykmh.net/list/yundong/{page:1}/" },
+        { "title": "题材 · 惊悚", "url": "https://m.ykmh.net/list/jingsong/{page:1}/" },
+        { "title": "题材 · 日常", "url": "https://m.ykmh.net/list/richang/{page:1}/" },
+        { "title": "题材 · 都市", "url": "https://m.ykmh.net/list/dushi/{page:1}/" },
+        { "title": "题材 · 同人", "url": "https://m.ykmh.net/list/tongren/{page:1}/" },
+        { "title": "题材 · 推理", "url": "https://m.ykmh.net/list/tuili/{page:1}/" },
+        { "title": "题材 · 耽美", "url": "https://m.ykmh.net/list/danmei/{page:1}/" },
+        { "title": "题材 · 职场", "url": "https://m.ykmh.net/list/zhichang/{page:1}/" },
+        { "title": "题材 · 侦探", "url": "https://m.ykmh.net/list/zhentan/{page:1}/" },
+        { "title": "题材 · 战斗", "url": "https://m.ykmh.net/list/zhandou/{page:1}/" },
+        { "title": "题材 · 美食", "url": "https://m.ykmh.net/list/meishi/{page:1}/" },
+        { "title": "题材 · 性转换", "url": "https://m.ykmh.net/list/xingzhuanhuan/{page:1}/" },
+        { "title": "题材 · 历史", "url": "https://m.ykmh.net/list/lishi/{page:1}/" },
+        { "title": "题材 · 猎奇", "url": "https://m.ykmh.net/list/lieqi/{page:1}/" },
+        { "title": "题材 · 青春", "url": "https://m.ykmh.net/list/qingchun/{page:1}/" },
+        { "title": "题材 · 东方", "url": "https://m.ykmh.net/list/dongfang/{page:1}/" },
+        { "title": "题材 · 异世界", "url": "https://m.ykmh.net/list/yishijie/{page:1}/" },
+        { "title": "题材 · 转生", "url": "https://m.ykmh.net/list/zhuansheng/{page:1}/" },
+        { "title": "题材 · 无修正", "url": "https://m.ykmh.net/list/wuxiuzheng/{page:1}/" },
+        { "title": "题材 · 彩色", "url": "https://m.ykmh.net/list/caise/{page:1}/" },
+        { "title": "题材 · 福瑞", "url": "https://m.ykmh.net/list/furui/{page:1}/" },
+        { "title": "题材 · 西幻", "url": "https://m.ykmh.net/list/xihuan/{page:1}/" },
+        { "title": "组合 · 连载中 × 日本", "url": "https://m.ykmh.net/list/lianzai-riben/{page:1}/" },
+        { "title": "组合 · 连载中 × 韩国", "url": "https://m.ykmh.net/list/lianzai-hanguo/{page:1}/" },
+        { "title": "组合 · 连载中 × 欧美", "url": "https://m.ykmh.net/list/lianzai-oumei/{page:1}/" },
+        { "title": "组合 · 已完结 × 日本", "url": "https://m.ykmh.net/list/wanjie-riben/{page:1}/" },
+        { "title": "组合 · 爱情 × 连载中", "url": "https://m.ykmh.net/list/aiqing-lianzai/{page:1}/" },
+        { "title": "组合 · 奇幻 × 连载中", "url": "https://m.ykmh.net/list/qihuan-lianzai/{page:1}/" },
+        { "title": "组合 · 校园 × 连载中", "url": "https://m.ykmh.net/list/xiaoyuan-lianzai/{page:1}/" },
+        { "title": "组合 · 后宫 × 连载中", "url": "https://m.ykmh.net/list/hougong-lianzai/{page:1}/" },
+        { "title": "组合 · 热血 × 连载中", "url": "https://m.ykmh.net/list/rexue-lianzai/{page:1}/" },
+        { "title": "组合 · 悬疑 × 连载中", "url": "https://m.ykmh.net/list/xuanyi-lianzai/{page:1}/" }
+      ]
+    },
+    "indexRule": {
+      "item": { "selector": "li.list-comic" },
+      "idCode": { "selector": "this", "function": "attr", "param": "data-key" },
+      "title": { "selector": "a.txtA, .comic_list_det h3 a", "function": "text" },
+      "cover": { "selector": "a.ImgA img, a.comic_img img", "function": "attr", "param": "src,data-src" },
+      "url": { "selector": "a.ImgA, a.comic_img", "function": "attr", "param": "href" },
+      "author": { "selector": "span.info a, .comic_list_det p:eq(0) a", "function": "text" }
+    },
+    "searchRule": {
+      "item": { "selector": "li.list-comic, #update_list > div.UpdateList > div" },
+      "idCode": { "selector": "this", "function": "attr", "param": "data-key" },
+      "title": { "selector": "a.txtA, p > a, h3 a", "function": "text" },
+      "cover": { "selector": "a.ImgA img, a.image-link img, .itemImg img", "function": "attr", "param": "src,data-src" },
+      "url": { "selector": "a.ImgA, a.image-link, p > a, h3 a", "function": "attr", "param": "href" },
+      "author": { "selector": "span.info a, p.auth a", "function": "text" }
+    },
+    "detailRule": {
+      "title": { "selector": "#comicName, .comic_deCon h1, .head_title h1 a", "function": "text" },
+      "cover": { "selector": "#Cover mip-img, .comic_i_img img", "function": "attr", "param": "src,data-src" },
+      "author": { "selector": ".txtItme .icon01 + a, a[href*='/author/']", "function": "text" },
+      "category": { "selector": ".txtItme .icon02 + a, a[href*='/list/']", "function": "text" },
+      "status": { "selector": "a[href*='/list/lianzai/'], a[href*='/list/wanjie/']", "function": "text" },
+      "description": { "selector": "#showmore-des, .comic_deCon_d", "function": "text" },
+      "chapterRule": {
+        "item": { "selector": "ul[id^='chapter-list'] li" },
+        "title": { "selector": "a span, .list_con_zj", "function": "text" },
+        "url": { "selector": "a", "function": "attr", "param": "href" }
+      }
+    },
+    "galleryRule": {
+      "scriptImages": { "variable": "chapterImages" },
+      "item": { "selector": "#images img, #images mip-img" },
+      "image": { "selector": "this", "function": "attr", "param": "src,data-src,data-original" },
+      "totalPages": { "selector": "#total-page", "function": "text" },
+      "headers": {
+        "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
+        "referer": "https://m.ykmh.net/"
+      }
+    },
+    "ext": {
+      "id": "ykmh",
+      "version": 3,
+      "manualVerification": true,
+      "note": "优酷漫画（ykmh.net）受 Cloudflare 人机验证保护。遇到 403 / cf-mitigated: challenge 时，到「设置 → 源管理 → 优酷漫画 → 验证这个源」，在应用内 WebView 中自行完成验证，再点「完成并保存」。通过后 Cookie 与真实 WebView UA 会持久化，并用于列表、搜索、分类、详情、章节和图片请求；图片 Referer 使用源站移动域。验证状态会显示未验证/已验证/已失效；cf_clearance 与浏览器环境及当前 IP 绑定，有效期由 Cloudflare 决定，更换网络、IP 或长时间不用后可能需要重新验证。选择器已用真实页面快照核对；章节页需要 WebView 渲染，并可直接从 chapterImages 数组提取全部图片。",
+      "imageHeaders": {
+        "referer": "https://m.ykmh.net/",
+        "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36"
+      }
+    }
+  }
+}

@@ -38,6 +38,13 @@ class UpdateNotifyWorker(
             return Result.retry()
         } ?: return Result.success()
 
+        // 服务器不可达且本地回退也全部失败：交给 WorkManager 指数退避，避免连续打源站。
+        if (report.total > 0 && report.updated == 0 &&
+            report.serverError != null && report.failed == report.total
+        ) {
+            return Result.retry()
+        }
+
         val updated = container.workUpdateRepository.updatedSince(startedAt)
         if (updated.isEmpty()) return Result.success()
 

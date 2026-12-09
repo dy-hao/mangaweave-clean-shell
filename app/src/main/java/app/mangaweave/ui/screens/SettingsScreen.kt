@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Sync
@@ -139,6 +140,10 @@ fun SettingsScreen(
     val immersiveFullscreen by app.container.preferences.immersiveFullscreen.collectAsStateWithLifecycle()
     val themeMode by app.container.preferences.themeMode.collectAsStateWithLifecycle()
     val themePalette by app.container.preferences.themePalette.collectAsStateWithLifecycle()
+    val autoSyncEnabled by app.container.preferences.autoSyncEnabled.collectAsStateWithLifecycle()
+    val feedUrl by app.container.preferences.feedUrl.collectAsStateWithLifecycle()
+    val lastSyncAt by app.container.preferences.lastSyncAt.collectAsStateWithLifecycle()
+    val lastSyncStatus by app.container.preferences.lastSyncStatus.collectAsStateWithLifecycle()
     val updatesEnabled by app.container.preferences.updatesEnabled.collectAsStateWithLifecycle()
     val lastUpdateCheckAt by app.container.preferences.lastUpdateCheckAt.collectAsStateWithLifecycle()
     val lastUpdateCheckStatus by app.container.preferences.lastUpdateCheckStatus.collectAsStateWithLifecycle()
@@ -166,6 +171,7 @@ fun SettingsScreen(
             onToast("通知权限被拒绝，可在下方「通知权限」前往系统设置开启")
         }
     }
+    var syncing by remember { mutableStateOf(false) }
     var checkingUpdates by remember { mutableStateOf(false) }
     val systemDark = isSystemInDarkTheme()
     val renderedDark = when (themeMode) {
@@ -217,6 +223,7 @@ fun SettingsScreen(
                 }
                 app.container.backupRepository.importJson(text)
             }.onSuccess { result ->
+                app.container.builtinSeeder.seed()
                 onToast("已导入 ${result.sources} 个源、${result.works} 部作品")
             }.onFailure { onToast("导入失败：${it.message}") }
         }
@@ -253,7 +260,7 @@ fun SettingsScreen(
                 GroupCard {
                     if (sources.isEmpty()) {
                         Text(
-                            "还没有添加源。本应用不附带任何站点规则或内容；点右上角 + 或下面的「添加源」，自行导入规则或粘贴网址生成草稿。",
+                            "还没有添加源。可点右上角 + 或下面的「添加源」导入规则、分享码，或粘贴网址生成草稿。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -265,6 +272,7 @@ fun SettingsScreen(
                             SourceRow(
                                 source = source,
                                 workCount = app.container.workRepository.workCountForSource(source.id),
+                                builtinUpdate = app.container.builtinSources.hasUpdate(source),
                                 verificationStatus = app.container.gateway.verificationState(source.id).status,
                                 onClick = { onOpenSource(source.id) },
                                 onToggle = { enabled ->
@@ -295,6 +303,56 @@ fun SettingsScreen(
                 }
             }
 
+            item { SectionLabel("远程源同步", if (autoSyncEnabled) "已开启" else "已关闭") }
+            item {
+                GroupCard {
+                    SettingSwitchRow(
+                        icon = Icons.Rounded.CloudSync,
+                        title = "自动同步源规则",
+                        subtitle = if (autoSyncEnabled) {
+                            "启动时检查一次，之后每 6 小时同步远程 feed"
+                        } else {
+                            "已关闭，仍可使用「立即同步」手动更新"
+                        },
+                        checked = autoSyncEnabled,
+                        onCheckedChange = { app.container.preferences.setAutoSyncEnabled(it) },
+                    )
+                    GroupDivider(startIndent = 16.dp)
+                    SettingRow(
+                        icon = Icons.Rounded.Sync,
+                        title = if (syncing) "正在同步…" else "立即同步",
+                        subtitle = if (syncing) {
+                            "正在拉取远程 feed 并合并最新规则"
+                        } else {
+                            syncStatusText(lastSyncAt, lastSyncStatus)
+                        },
+                        trailingChevron = !syncing,
+                        onClick = {
+                            if (syncing) return@SettingRow
+                            syncing = true
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    app.container.feedSync.sync("manual")
+                                }
+                                syncing = false
+                                onToast(
+                                    if (result.ok) "同步完成：${result.summary()}"
+                                    else "同步失败：${result.error}",
+                                )
+                            }
+                        },
+                    )
+                    GroupDivider(startIndent = 16.dp)
+                    SettingRow(
+                        icon = Icons.Rounded.Public,
+                        title = "远程 feed",
+                        subtitle = feedUrl,
+                        trailingChevron = false,
+                        onClick = { onToast("同步地址：$feedUrl") },
+                    )
+                }
+            }
+
             item { SectionLabel("收藏更新", if (updatesEnabled) "已开启" else "已关闭") }
             item {
                 GroupCard {
@@ -302,7 +360,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.CloudSync,
                         title = "自动检测收藏更新",
                         subtitle = if (updatesEnabled) {
-                            "书架可见时约 30 分钟一次；仅在本机按你导入的规则重新解析详情页"
+                            "书架可见时约 30 分钟一次；优先由服务器代测，失败后本地回退"
                         } else {
                             "已关闭；仍可用下面的「立即检测」手动检查"
                         },
@@ -314,7 +372,7 @@ fun SettingsScreen(
                         icon = Icons.Rounded.Sync,
                         title = if (checkingUpdates) "正在检测…" else "立即检测收藏更新",
                         subtitle = if (checkingUpdates) {
-                            "立即在本机逐个检查收藏作品的详情页，失败只影响对应作品"
+                            "优先请求服务器批量检测；失败后在本机逐个检查"
                         } else {
                             updateStatusText(lastUpdateCheckAt, lastUpdateCheckStatus)
                         },
@@ -330,6 +388,14 @@ fun SettingsScreen(
                                 onToast(report?.summary() ?: "更新检测已有任务在运行")
                             }
                         },
+                    )
+                    GroupDivider(startIndent = 16.dp)
+                    SettingRow(
+                        icon = Icons.Rounded.Public,
+                        title = "更新检测服务",
+                        subtitle = app.container.updateChecker.serverUrl(),
+                        trailingChevron = false,
+                        onClick = { onToast("检测地址：${app.container.updateChecker.serverUrl()}") },
                     )
                 }
             }
@@ -641,19 +707,19 @@ fun SettingsScreen(
                         }
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "本应用是通用阅读器与规则引擎，不提供、不内置、不分发任何漫画内容、站点规则或链接，也不提供规则订阅、目录下发或代爬服务。应用首次启动不附带任何站点；所有规则、网址与内容均由你自行导入或添加。",
+                            "内置 11 个站点规则，并支持远程源同步。另有书架与历史、跨源聚合搜索、章节换源、离线下载、更新通知和人工验证等功能。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "请仅添加你有权访问的规则与内容，并自行确保符合所在地法律法规、站点服务条款及版权要求。你对自行导入的规则、访问的站点及获取的内容负责。",
+                            "请仅使用你有权访问的规则与内容，并自行确保符合所在地法律法规、站点服务条款及版权要求。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "支持本地文件、分享码、二维码与粘贴 JSON 导入规则，也提供规则校验、人工验证、书架历史、聚合搜索和本地收藏更新检测。规则解析与网页渲染只处理你主动提供的地址；不兼容 Tachiyomi 扩展 APK。",
+                            "支持本地文件、分享码、二维码与粘贴 JSON 导入规则，也提供规则校验、人工验证、书架历史、聚合搜索和收藏更新检测。规则协议兼容 Yealico SiteRule 数据格式；不兼容 Tachiyomi 扩展 APK。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -727,6 +793,16 @@ private fun formatBytes(bytes: Long): String = when {    bytes >= 1024L * 1024 *
     else -> "$bytes B"
 }
 
+/** 「上次同步：12-03 18:52 · 成功：新增 0 / 更新 2 / 已是最新 10」。 */
+private fun syncStatusText(lastAt: Long, status: String): String {
+    val time = if (lastAt > 0) {
+        SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(lastAt))
+    } else {
+        "从未同步"
+    }
+    return if (status.isBlank()) "上次同步：$time" else "上次同步：$time · $status"
+}
+
 private fun updateStatusText(lastAt: Long, status: String): String {
     val time = if (lastAt > 0) {
         SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(lastAt))
@@ -766,6 +842,7 @@ private fun SectionLabel(title: String, trailing: String? = null) {
 private fun SourceRow(
     source: SourceInfo,
     workCount: Int,
+    builtinUpdate: Boolean,
     verificationStatus: String,
     onClick: () -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -821,6 +898,9 @@ private fun SourceRow(
                 buildString {
                     append(source.domain.ifBlank { "本地规则" })
                     append(" · $workCount 部作品")
+                    if (source.origin == "builtin") append(" · 内置")
+                    if (source.origin == "feed") append(" · 订阅")
+                    if (builtinUpdate) append(" · 可更新")
                     if (verificationStatus == SourceVerificationState.STATUS_VERIFIED) {
                         append(" · 已验证")
                     } else if (verificationStatus == SourceVerificationState.STATUS_INVALID) {
@@ -829,7 +909,7 @@ private fun SourceRow(
                     if (!source.enabled) append(" · 已停用")
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (builtinUpdate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

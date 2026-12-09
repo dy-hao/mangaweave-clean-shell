@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "site": {
+    "name": "Kemono",
+    "domain": "kemono.cr",
+    "displayMode": "collection",
+    "indexUrl": "https://kemono.cr/posts?o={page:0:50}",
+    "latestUrl": "https://kemono.cr/posts?o={page:0:50}",
+    "searchUrl": "https://kemono.cr/posts?q={keyword:}",
+    "headers": {
+      "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Mobile Safari/537.36",
+      "accept-language": "en-US,en;q=0.9"
+    },
+    "flags": ["userAgentMobile", "jsNeededIndex", "jsNeededSearch", "jsNeededDetail", "jsNeededGallery"],
+    "indexRule": {
+      "item": {"selector": "article.post-card"},
+      "idCode": {"selector": "this", "function": "attr", "param": "data-id"},
+      "title": {"selector": "header.post-card__header", "function": "text"},
+      "cover": {"selector": "img.post-card__image", "function": "attr", "param": "src,data-src"},
+      "url": {"selector": "a.fancy-link", "function": "attr", "param": "href"},
+      "published": {"selector": "time.timestamp", "function": "attr", "param": "datetime"}
+    },
+    "detailRule": {
+      "title": {"selector": ".post__title", "function": "text"},
+      "author": {"selector": ".post__user-name", "function": "text"},
+      "published": {"selector": ".post__published", "function": "text", "regex": "Published[:：]\\s*(.+)"},
+      "chapterRule": {
+        "item": {"selector": ".post__title"},
+        "title": {"selector": ".post__title", "function": "text"},
+        "url": {"selector": "this", "function": "pageUrl"}
+      }
+    },
+    "galleryRule": {
+      "item": {"selector": ".post__files a.fileThumb"},
+      "image": {"selector": "this", "function": "attr", "param": "href"}
+    },
+    "ext": {
+      "id": "kemono",
+      "version": 1,
+      "requiresProxy": true,
+      "note": "Kemono 是纯前端 SPA：列表/详情/附件都由 JS 拉取后注入，因此三段都标了 jsNeeded*，由内置 WebView 整页渲染后再取 DOM；作品页本身即唯一章节，附件 a.fileThumb 的 href 是原图/原文件。"
+    }
+  }
+}

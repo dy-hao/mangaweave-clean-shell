@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "site": {
+    "name": "MangaRead",
+    "domain": "mangaread.org",
+    "displayMode": "collection",
+    "indexUrl": "https://www.mangaread.org/manga/page/{page:1}/?m_orderby=latest",
+    "latestUrl": "https://www.mangaread.org/manga/page/{page:1}/?m_orderby=latest",
+    "searchUrl": "https://www.mangaread.org/?s={keyword:}&post_type=wp-manga&page={page:1}",
+    "headers": {
+      "user-agent": "Mozilla/5.0 (Linux; Android 12; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+      "accept-language": "en-US,en;q=0.9",
+      "referer": "https://www.mangaread.org/"
+    },
+    "indexRule": {
+      "item": {
+        "selector": ".page-item-detail"
+      },
+      "title": {
+        "selector": ".post-title h3 a",
+        "function": "text"
+      },
+      "cover": {
+        "selector": ".item-thumb img",
+        "function": "attr",
+        "param": "src"
+      },
+      "url": {
+        "selector": ".post-title h3 a",
+        "function": "attr",
+        "param": "href"
+      }
+    },
+    "searchRule": {
+      "item": {
+        "selector": ".c-tabs-item__content"
+      },
+      "title": {
+        "selector": ".post-title h3 a",
+        "function": "text"
+      },
+      "cover": {
+        "selector": ".tab-thumb img",
+        "function": "attr",
+        "param": "src"
+      },
+      "url": {
+        "selector": ".post-title h3 a",
+        "function": "attr",
+        "param": "href"
+      }
+    },
+    "detailRule": {
+      "title": {
+        "selector": ".post-title h1",
+        "function": "text"
+      },
+      "cover": {
+        "selector": ".summary_image img",
+        "function": "attr",
+        "param": "src"
+      },
+      "category": {
+        "selector": ".genres-content a",
+        "function": "text"
+      },
+      "description": {
+        "selector": ".description-summary",
+        "function": "text"
+      },
+      "chapterRule": {
+        "item": {
+          "selector": "li.wp-manga-chapter"
+        },
+        "title": {
+          "selector": "a",
+          "function": "text"
+        },
+        "url": {
+          "selector": "a",
+          "function": "attr",
+          "param": "href"
+        }
+      }
+    },
+    "galleryRule": {
+      "item": {
+        "selector": "img.wp-manga-chapter-img"
+      },
+      "image": {
+        "selector": "this",
+        "function": "attr",
+        "param": "src"
+      }
+    },
+    "ext": {
+      "id": "mangaread",
+      "version": 1,
+      "note": "Madara(WordPress)通用结构：列表 .page-item-detail，分页 /manga/page/N/?m_orderby=latest，详情章节 li.wp-manga-chapter，阅读页图片 img.wp-manga-chapter-img（单页章节，无章内分页）。封面多为站点通用占位图。图片同域、无防盗链，移动 UA 可直连。"
+    },
+    "category": {
+      "url": "https://www.mangaread.org/genres/action/",
+      "rule": {
+        "item": {
+          "selector": "li.menu-item-object-wp-manga-genre > a"
+        },
+        "title": {
+          "selector": "this",
+          "function": "text"
+        },
+        "url": {
+          "selector": "this",
+          "function": "attr",
+          "param": "href"
+        }
+      },
+      "listUrl": "https://www.mangaread.org/genres/{urlPath:2}/page/{page:1}/"
+    }
+  }
+}

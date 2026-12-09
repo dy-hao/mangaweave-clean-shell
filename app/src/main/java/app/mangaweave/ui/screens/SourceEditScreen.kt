@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.mangaweave.data.BuiltinSources
 import app.mangaweave.data.HealthEvent
 import app.mangaweave.data.SourceInfo
 import app.mangaweave.net.SourceVerificationState
@@ -85,6 +86,34 @@ fun SourceEditScreen(
     var testOk by remember { mutableStateOf(false) }
     var events by remember { mutableStateOf(if (source != null) app.container.sourceRepository.recentEvents(sourceId) else emptyList()) }
     var confirmDelete by remember { mutableStateOf(false) }
+
+    val builtinLatest = source?.builtinKey?.takeIf { it.isNotBlank() }
+        ?.let { app.container.builtinSources.latestVersion(it) } ?: 0
+    val hasBuiltinUpdate = source?.let { app.container.builtinSources.hasUpdate(it) } == true
+    val builtinModified = source?.let { app.container.builtinSources.isModifiedByUser(it) } == true
+
+    fun applyBuiltinUpdate() {
+        val current = source ?: return
+        val rule = app.container.builtinSources.rule(current.builtinKey) ?: return
+        app.container.sourceRepository.applyBuiltinRule(
+            current.id,
+            current.builtinKey,
+            rule,
+            builtinLatest,
+            BuiltinSources.hash(rule),
+        )
+        app.container.gateway.invalidate(sourceId)
+        source = app.container.sourceRepository.get(sourceId)
+        ruleText = source?.ruleJson?.let { pretty(it) } ?: ruleText
+        onToast("已更新到内置规则 v$builtinLatest")
+    }
+
+    fun keepMyRule() {
+        val current = source ?: return
+        app.container.sourceRepository.markBuiltinVersion(current.id, builtinLatest)
+        source = app.container.sourceRepository.get(sourceId)
+        onToast("已保留当前规则，不再提示这一版更新")
+    }
 
     val parsed = remember(ruleText) { runCatching { ParsedRule.parse(ruleText) } }
     val issues = parsed.getOrNull()?.let { RuleValidator.validate(it) }.orEmpty()
@@ -178,6 +207,41 @@ fun SourceEditScreen(
                 .padding(bottom = 32.dp),
         ) {
             Spacer(Modifier.height(8.dp))
+            if (hasBuiltinUpdate) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            "内置规则有更新（v$builtinLatest）",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            if (builtinModified) {
+                                "你修改过这份规则，更新会覆盖你的改动；也可以继续保留当前规则。"
+                            } else {
+                                "更新只替换规则内容，不影响书架、章节与阅读进度。"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { keepMyRule() }, shape = RoundedCornerShape(12.dp)) {
+                                Text("保留我的规则")
+                            }
+                            Button(onClick = { applyBuiltinUpdate() }, shape = RoundedCornerShape(12.dp)) {
+                                Text("更新到 v$builtinLatest")
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
@@ -407,6 +471,9 @@ fun SourceEditScreen(
             text = { Text("源规则会被移除，已收藏作品的其他源不受影响；仅剩该源的条目将无法打开。") },
             confirmButton = {
                 TextButton(onClick = {
+                    source?.takeIf { it.origin == "builtin" }?.builtinKey
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { app.container.preferences.dismissBuiltin(it) }
                     app.container.sourceRepository.delete(sourceId)
                     app.container.gateway.invalidate(sourceId)
                     confirmDelete = false

@@ -192,7 +192,7 @@ fun LibraryScreen(
             EmptyState(
                 icon = Icons.Rounded.AutoStories,
                 title = "书架还是空的",
-                body = "应用不提供任何站点规则或内容。自行导入规则并添加源后，收藏的作品会出现在这里。",
+                body = "添加一个站点规则，就能把漫画网址变成你的源。收藏后作品会出现在这里。",
                 actionLabel = "添加第一个源",
                 onAction = onDiscover,
             )

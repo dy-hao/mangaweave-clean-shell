@@ -41,11 +41,17 @@ APK where required. Before publishing a binary release, generate and ship
 an open-source-licenses screen or archive containing the complete notices
 for every dependency version actually bundled.
 
-No content providers
-===================
+Source rules and network services
+=================================
 
-This repository contains no production source rules, no feed URL, no update
-server, no crawling proxy and no access token. The HTML under fixture/siteA
-and fixture/siteB describes fictional works served by localhost only. Those
-fixtures and their tests are not catalog entries and are never packaged as
-app assets.
+The release-signing distribution includes packaged site rules and supports
+remote rule-feed synchronization and server-assisted favorite-update checks.
+These are software configuration and compatibility features, not manga content
+hosting. Users are responsible for the rules they enable or import and for
+complying with applicable law, site terms and copyright requirements.
+
+The HTML under fixture/siteA and fixture/siteB describes fictional works served
+by localhost only. Those fixtures and their tests are not catalog entries and
+are never packaged as app assets. Real-site regression fixtures restored for
+compatibility testing must not be treated as recommended sources or as a
+content catalogue.

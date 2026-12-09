@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "sources": [
+    {
+      "key": "kemono",
+      "name": "Kemono",
+      "domain": "kemono.cr",
+      "file": "kemono.json",
+      "version": 3
+    },
+    {
+      "key": "18manga",
+      "name": "18manga",
+      "domain": "18manga.top",
+      "file": "18manga.json",
+      "version": 3
+    },
+    {
+      "key": "92mh",
+      "name": "92漫画",
+      "domain": "www.92mh.com",
+      "file": "92mh.json",
+      "version": 2
+    },
+    {
+      "key": "3hentai",
+      "name": "3Hentai",
+      "domain": "3hentai.net",
+      "file": "3hentai.json",
+      "version": 2
+    },
+    {
+      "key": "bilibili",
+      "name": "BiliManga",
+      "domain": "www.bilimanga.net",
+      "file": "bilibili.json",
+      "version": 5
+    },
+    {
+      "key": "dm5",
+      "name": "动漫屋",
+      "domain": "m.dm5.com",
+      "file": "dm5.json",
+      "version": 3
+    },
+    {
+      "key": "gmh",
+      "name": "G社漫画",
+      "domain": "m.baozimh.org",
+      "file": "gmh.json",
+      "version": 2
+    },
+    {
+      "key": "mangaread",
+      "name": "MangaRead",
+      "domain": "mangaread.org",
+      "file": "mangaread.json",
+      "version": 2
+    },
+    {
+      "key": "manhua100",
+      "name": "漫画100",
+      "domain": "www.manhua100.com",
+      "file": "manhua100.json",
+      "version": 2
+    },
+    {
+      "key": "tencent",
+      "name": "腾讯动漫",
+      "domain": "ac.qq.com",
+      "file": "tencent.json",
+      "version": 3
+    },
+    {
+      "key": "ykmh",
+      "name": "优酷漫画",
+      "domain": "m.ykmh.net",
+      "file": "ykmh.json",
+      "version": 3
+    }
+  ]
+}

@@ -388,7 +388,7 @@ fun DiscoverScreen(
             sources.isEmpty() -> EmptyState(
                 icon = Icons.Rounded.Explore,
                 title = "还没有添加源",
-                body = "应用不附带任何站点规则或内容。请自行导入规则，或粘贴你有权使用的网址生成草稿。",
+                body = "导入站点规则，或粘贴网址让喵漫自动探测页面结构并生成规则。",
                 actionLabel = "添加源",
                 onAction = onAddSource,
             )

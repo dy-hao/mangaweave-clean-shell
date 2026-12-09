@@ -4,7 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", null, 14) {
+class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", null, 15) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -107,6 +107,13 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
                 last_used_at INTEGER NOT NULL DEFAULT 0,
                 last_ok_at INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
+                builtin_key TEXT NOT NULL DEFAULT '',
+                origin TEXT NOT NULL DEFAULT 'user',
+                builtin_version INTEGER NOT NULL DEFAULT 0,
+                builtin_hash TEXT NOT NULL DEFAULT '',
+                feed_key TEXT NOT NULL DEFAULT '',
+                feed_version INTEGER NOT NULL DEFAULT 0,
+                feed_hash TEXT NOT NULL DEFAULT '',
                 verify_state TEXT NOT NULL DEFAULT 'none',
                 verify_at INTEGER NOT NULL DEFAULT 0,
                 verify_ua TEXT NOT NULL DEFAULT '',
@@ -311,6 +318,24 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
             if ("verify_cookie" !in columns) {
                 db.execSQL("ALTER TABLE source ADD COLUMN verify_cookie TEXT NOT NULL DEFAULT ''")
             }
+        }
+        if (oldVersion < 15) {
+            // 恢复内置源与远程 feed 元数据。v14 纯净壳可能没有这些列；
+            // 按列存在性幂等补齐，不删除用户已有源、书库、验证或下载数据。
+            val columns = mutableSetOf<String>()
+            db.rawQuery("PRAGMA table_info(source)", null).use { cursor ->
+                while (cursor.moveToNext()) columns.add(cursor.getString(1))
+            }
+            fun addSourceColumn(name: String, definition: String) {
+                if (name !in columns) db.execSQL("ALTER TABLE source ADD COLUMN $name $definition")
+            }
+            addSourceColumn("builtin_key", "TEXT NOT NULL DEFAULT ''")
+            addSourceColumn("origin", "TEXT NOT NULL DEFAULT 'user'")
+            addSourceColumn("builtin_version", "INTEGER NOT NULL DEFAULT 0")
+            addSourceColumn("builtin_hash", "TEXT NOT NULL DEFAULT ''")
+            addSourceColumn("feed_key", "TEXT NOT NULL DEFAULT ''")
+            addSourceColumn("feed_version", "INTEGER NOT NULL DEFAULT 0")
+            addSourceColumn("feed_hash", "TEXT NOT NULL DEFAULT ''")
         }
     }
 }

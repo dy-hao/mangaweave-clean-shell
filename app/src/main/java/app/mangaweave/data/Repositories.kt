@@ -76,6 +76,123 @@ class SourceRepository(private val db: MangaDb) {
         invalidate()
     }
 
+    /** 内置源：更新规则与版本指纹，保留启用状态、健康记录、名称与创建时间。 */
+    fun applyBuiltinRule(id: String, key: String, ruleJson: String, version: Int, hash: String) {
+        db.writableDatabase.execSQL(
+            "UPDATE source SET rule_json=?, builtin_key=?, origin='builtin', " +
+                "builtin_version=?, builtin_hash=? WHERE id=?",
+            arrayOf(ruleJson, key, version, hash, id),
+        )
+        invalidate()
+    }
+
+    /** 把既有行认领为内置源（不重写规则）。 */
+    fun adoptBuiltin(id: String, key: String, version: Int, hash: String, name: String? = null) {
+        db.writableDatabase.execSQL(
+            "UPDATE source SET builtin_key=?, origin='builtin', builtin_version=?, builtin_hash=?, " +
+                "name=COALESCE(?, name) WHERE id=?",
+            arrayOf(key, version, hash, name, id),
+        )
+        invalidate()
+    }
+
+    /** 新增远程 feed 源；重复插入会被忽略。 */
+    fun insertFeedSource(
+        id: String,
+        name: String,
+        domain: String,
+        ruleJson: String,
+        key: String,
+        version: Long,
+        hash: String,
+        enabled: Boolean,
+    ) {
+        val values = ContentValues().apply {
+            put("id", id)
+            put("name", name)
+            put("domain", domain)
+            put("rule_json", ruleJson)
+            put("enabled", if (enabled) 1 else 0)
+            put("health", "unknown")
+            put("created_at", System.currentTimeMillis())
+            put("origin", "feed")
+            put("feed_key", key)
+            put("feed_version", version)
+            put("feed_hash", hash)
+        }
+        db.writableDatabase.insertWithOnConflict(
+            "source", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE,
+        )
+        invalidate()
+    }
+
+    /** 应用远程 feed 规则，保留用户启用状态、健康记录与验证材料。 */
+    fun applyFeedRule(
+        id: String,
+        key: String,
+        version: Long,
+        hash: String,
+        name: String,
+        domain: String,
+        ruleJson: String,
+    ) {
+        db.writableDatabase.execSQL(
+            "UPDATE source SET rule_json=?, name=?, domain=?, feed_key=?, feed_version=?, feed_hash=? WHERE id=?",
+            arrayOf(ruleJson, name, domain, key, version, hash, id),
+        )
+        invalidate()
+    }
+
+    /** 内容已一致时只补齐 feed 标识与版本，不重写规则。 */
+    fun adoptFeed(
+        id: String,
+        key: String,
+        version: Long,
+        hash: String,
+        name: String,
+        domain: String,
+    ) {
+        db.writableDatabase.execSQL(
+            "UPDATE source SET name=?, domain=?, feed_key=?, feed_version=?, feed_hash=? WHERE id=?",
+            arrayOf(name, domain, key, version, hash, id),
+        )
+        invalidate()
+    }
+
+    /** 用户选择保留当前规则：推进已读版本，避免重复提示。 */
+    fun markBuiltinVersion(id: String, version: Int) {
+        db.writableDatabase.execSQL("UPDATE source SET builtin_version=? WHERE id=?", arrayOf(version, id))
+        invalidate()
+    }
+
+    fun insertBuiltin(
+        id: String,
+        name: String,
+        domain: String,
+        ruleJson: String,
+        key: String,
+        version: Int,
+        hash: String,
+    ) {
+        val values = ContentValues().apply {
+            put("id", id)
+            put("name", name)
+            put("domain", domain)
+            put("rule_json", ruleJson)
+            put("enabled", 1)
+            put("health", "unknown")
+            put("created_at", System.currentTimeMillis())
+            put("builtin_key", key)
+            put("origin", "builtin")
+            put("builtin_version", version)
+            put("builtin_hash", hash)
+        }
+        db.writableDatabase.insertWithOnConflict(
+            "source", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE,
+        )
+        invalidate()
+    }
+
     /**
      * 导入去重：同一份源不产生第二条。
      * 判定顺序：规范化域名（非空）→ 规则内容完全一致 → 名称一致且其中一方没有域名。
@@ -245,6 +362,13 @@ class SourceRepository(private val db: MangaDb) {
         lastUsedAt = c.long("last_used_at"),
         lastOkAt = c.long("last_ok_at"),
         createdAt = c.long("created_at"),
+        builtinKey = c.strOr("builtin_key"),
+        origin = c.strOr("origin", "user"),
+        builtinVersion = c.int("builtin_version"),
+        builtinHash = c.strOr("builtin_hash"),
+        feedKey = c.strOr("feed_key"),
+        feedVersion = c.long("feed_version"),
+        feedHash = c.strOr("feed_hash"),
         verifyState = c.strOr("verify_state", "none"),
         verifyAt = c.longOr("verify_at"),
         verifyUa = c.strOr("verify_ua"),

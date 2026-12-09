@@ -4,12 +4,15 @@ import android.app.Application
 import android.app.UiModeManager
 import android.content.Context
 import android.os.Build
+import app.mangaweave.data.PreferencesRepository
 import app.mangaweave.data.ThemeMode
 import app.mangaweave.notify.UpdateNotifyScheduler
 import app.mangaweave.util.Perf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -54,8 +57,18 @@ class MangaWeaveApp : Application() {
         appScope.launch {
             // 通知开关与周期可能在上次进程被升级/清理时没有落地，这里对齐一次 WorkManager 状态。
             runCatching { UpdateNotifyScheduler.reconcile(this@MangaWeaveApp, container.preferences) }
+            // 先补齐/升级内置源，再让 feed 按 key、域名与规则指纹合并，避免重复行。
+            Perf.mark("startup.seed.start")
+            runCatching { container.builtinSeeder.seed() }
+            Perf.mark("startup.seed.done")
             // 校正旧版本遗留的「1 页」章节：只查 page_count=1 的记录，后台执行不阻塞启动。
             launch { container.pageCountAudit.runIfNeeded() }
+            // 启动与每 6 小时检查远程规则 feed；开关和状态在设置页可见。
+            launch { container.feedSync.syncIfDue() }
+            while (isActive) {
+                delay(PreferencesRepository.AUTO_SYNC_INTERVAL_MS)
+                container.feedSync.syncIfDue()
+            }
         }
     }
 }

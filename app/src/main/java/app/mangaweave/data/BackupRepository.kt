@@ -65,6 +65,13 @@ class BackupRepository(
                         put("last_check_at", it.lastCheckAt)
                         put("last_error", it.lastError)
                         put("created_at", it.createdAt)
+                        put("builtin_key", it.builtinKey)
+                        put("origin", it.origin)
+                        put("builtin_version", it.builtinVersion)
+                        put("builtin_hash", it.builtinHash)
+                        put("feed_key", it.feedKey)
+                        put("feed_version", it.feedVersion)
+                        put("feed_hash", it.feedHash)
                         // 旧备份可能含会话 Cookie；导入时一律不恢复凭证，要求重新人工验证。
                         put("verify_state", "none")
                         put("verify_at", 0)

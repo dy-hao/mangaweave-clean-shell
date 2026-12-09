@@ -537,6 +537,8 @@ class WorkRepository(
         db.readableDatabase.rawQuery(
             """
             SELECT w.id AS work_id, e.id AS entry_id, e.source_id, e.remote_url,
+                   COALESCE(s.feed_key,'') AS feed_key,
+                   COALESCE(s.builtin_key,'') AS builtin_key,
                    (SELECT COUNT(*) FROM chapter c WHERE c.entry_id=e.id) AS local_count,
                    u.entry_id AS u_entry_id, u.chapter_count AS u_chapter_count,
                    u.latest_title AS u_latest_title, u.latest_url AS u_latest_url,
@@ -566,7 +568,9 @@ class WorkRepository(
                     WorkUpdateRow(
                         workId = c.str("work_id"),
                         entryId = entryId,
-                        sourceKey = c.str("source_id"),
+                        sourceKey = c.strOr("feed_key").ifBlank {
+                            c.strOr("builtin_key").ifBlank { normalizeSourceKey(c.str("source_id")) }
+                        },
                         remoteUrl = c.str("remote_url"),
                         chapterCount = c.intOr("u_chapter_count"),
                         latestTitle = c.strOr("u_latest_title"),
@@ -588,7 +592,9 @@ class WorkRepository(
                         workId = c.str("work_id"),
                         entryId = entryId,
                         sourceId = c.str("source_id"),
-                        sourceKey = c.str("source_id"),
+                        sourceKey = c.strOr("feed_key").ifBlank {
+                            c.strOr("builtin_key").ifBlank { normalizeSourceKey(c.str("source_id")) }
+                        },
                         remoteUrl = c.str("remote_url"),
                         localCount = c.intOr("local_count"),
                         previous = previous,
@@ -686,6 +692,17 @@ class WorkRepository(
                 match.groupValues[1].toDoubleOrNull()?.let { return it }
             }
             return null
+        }
+
+        fun normalizeSourceKey(raw: String): String {
+            var key = raw.trim()
+            for (prefix in listOf("feed:", "builtin:", "remote:")) {
+                if (key.lowercase().startsWith(prefix)) {
+                    key = key.substring(prefix.length)
+                    break
+                }
+            }
+            return key
         }
 
         /** 站点的入口按钮文案不是章节：空链接或只有「开始阅读」这一类提示词。 */

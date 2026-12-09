@@ -91,6 +91,16 @@ data class SourceInfo(
     val lastOkAt: Long = 0,
     val createdAt: Long = 0,
     val workCount: Int = 0,
+    /** 内置源稳定标识；用户自建为空。 */
+    val builtinKey: String = "",
+    /** builtin / feed / user。 */
+    val origin: String = "user",
+    val builtinVersion: Int = 0,
+    val builtinHash: String = "",
+    /** 远程 feed 的稳定 key、版本与上次写入指纹。 */
+    val feedKey: String = "",
+    val feedVersion: Long = 0,
+    val feedHash: String = "",
     /** none / verified / expired；与验证 Cookie、UA 一起持久化，编辑规则不清空。 */
     val verifyState: String = "none",
     /** 最近一次人工验证成功的时间（毫秒）；0 表示从未验证。 */

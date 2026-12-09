@@ -100,8 +100,11 @@ $browse = "app/src/main/java/app/mangaweave/ui/screens/BrowseScreen.kt"
 $prefs = "app/src/main/java/app/mangaweave/data/PreferencesRepository.kt"
 $settings = "app/src/main/java/app/mangaweave/ui/screens/SettingsScreen.kt"
 $repos = "app/src/main/java/app/mangaweave/data/Repositories.kt"
+$builtin = "app/src/main/java/app/mangaweave/data/BuiltinSources.kt"
+$feedsync = "app/src/main/java/app/mangaweave/data/FeedSync.kt"
 $updateChecker = "app/src/main/java/app/mangaweave/data/UpdateChecker.kt"
 $gateway = "app/src/main/java/app/mangaweave/net/SourceGateway.kt"
+$manifest = "app/src/main/assets/builtin_sources/manifest.json"
 
 # ---------------------------------------------------------------------------
 # 1. 底栏与启动页
@@ -187,22 +190,51 @@ Assert-Contains $detail "onRead\(activeEntryId, chapter\.id, page\)" "继续阅�
 Assert-Contains $reader "initialPage\.coerceAtLeast\(0\)" "阅读器从保存页码启动"
 
 # ---------------------------------------------------------------------------
-# 4. 零内置源与纯本地更新检测
+# 4. 内置源、远程同步与服务器更新检测
 # ---------------------------------------------------------------------------
 Write-Host ""
-Write-Host "[4/6] 零内置源与纯本地更新检测" -ForegroundColor Cyan
-Assert-True (-not (Test-Path (Join-Path $root "app/src/main/java/app/mangaweave/data/BuiltinSources.kt"))) "内置源播种代码已移除" "BuiltinSources.kt 仍存在"
-Assert-True (-not (Test-Path (Join-Path $root "app/src/main/java/app/mangaweave/data/FeedSync.kt"))) "远程 feed 同步代码已移除" "FeedSync.kt 仍存在"
-Assert-True (-not (Test-Path (Join-Path $root "app/src/main/assets/builtin_sources"))) "内置源资产目录已移除" "builtin_sources 仍存在"
-Assert-True (-not (Test-Path (Join-Path $root "source-rule/src/main/java/app/mangaweave/rule/SitePresets.kt"))) "站点专属预设已移除" "SitePresets.kt 仍存在"
-Assert-True (-not [regex]::IsMatch([System.IO.File]::ReadAllText((Join-Path $root $prefs)), "DEFAULT_FEED_URL|autoSyncEnabled|feedUrl|KEY_FEED_URL")) "偏好中无 feed 地址或订阅开关" "仍有远程同步偏好"
-Assert-True (-not [regex]::IsMatch([System.IO.File]::ReadAllText((Join-Path $root $settings)), "远程源同步|feedSync|更新检测服务")) "设置页无订阅和服务器入口" "仍有远程同步/服务地址入口"
-Assert-Contains $updateChecker "收藏更新检测（纯本地）" "收藏更新检测明确为本机执行"
-Assert-True (-not [regex]::IsMatch([System.IO.File]::ReadAllText((Join-Path $root $updateChecker)), "fetchServer|postJson|serverUrl|serverError")) "更新检测不请求自有服务器" "仍有服务器检测链路"
+Write-Host "[4/6] 内置源、远程同步与服务器更新检测" -ForegroundColor Cyan
+Assert-FileExists $builtin "BuiltinSources.kt 存在"
+Assert-Contains $builtin "class BuiltinSourceSeeder" "内置源播种器存在"
+Assert-FileExists $feedsync "FeedSync.kt 存在"
+Assert-Contains $feedsync "class FeedSyncManager" "远程 feed 同步器存在"
+Assert-Contains $prefs "DEFAULT_FEED_URL" "默认 feed 配置存在"
+Assert-Contains $prefs "val autoSyncEnabled" "自动同步开关存在"
+Assert-Contains $settings "远程源同步" "设置页有远程源同步"
+Assert-Contains $settings "feedSync\.sync\(" "设置页可立即同步"
+Assert-Contains $updateChecker "fetchServer" "收藏更新检测保留服务器批量探测"
+Assert-Contains $updateChecker "applyLocalFallback" "服务器失败后保留本地回退"
+Assert-Contains $repos "fun applyBuiltinRule" "内置规则更新方法存在"
+Assert-Contains $repos "fun insertFeedSource" "feed 源入库方法存在"
+Assert-Contains $gateway "fun postJson" "服务器 JSON 请求通道存在"
 Assert-Contains $repos "fun findSameForImport" "自定义规则导入去重保留"
 Assert-Contains $repos "fun canonicalJson" "规则规范化比较保留"
 Assert-Contains $repos "fun normalizeDomain" "域名规范化保留"
 Assert-Contains $gateway "fun supportsSearch" "网关提供搜索能力判定"
+
+$manifestPath = Join-Path $root $manifest
+if (Test-Path $manifestPath) {
+    try {
+        $m = [System.IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json
+        $entries = @($m.sources)
+        Add-Pass ("manifest 可解析（" + $entries.Count + " 个源）")
+        Assert-True ($entries.Count -ge 11) "内置源清单包含 11 个站点" ("sources=" + $entries.Count)
+        $missing = @()
+        $invalid = @()
+        foreach ($e in $entries) {
+            $p = Join-Path $root ("app/src/main/assets/builtin_sources/" + $e.file)
+            if (-not (Test-Path $p)) { $missing += $e.file; continue }
+            try { $null = [System.IO.File]::ReadAllText($p) | ConvertFrom-Json } catch { $invalid += $e.file }
+        }
+        Assert-True ($missing.Count -eq 0) "清单中的规则文件都存在" ("缺失: " + ($missing -join ", "))
+        Assert-True ($invalid.Count -eq 0) "所有内置规则都是合法 JSON" ("非法: " + ($invalid -join ", "))
+        Assert-FileExists "app/src/main/assets/builtin_sources/ykmh.json" "ykmh 内置规则存在"
+    } catch {
+        Add-Fail "manifest 可解析" $_.Exception.Message
+    }
+} else {
+    Add-Fail "内置源 manifest 存在" $manifest
+}
 
 # ---------------------------------------------------------------------------
 # 5. 发现页聚合搜索与源分组
