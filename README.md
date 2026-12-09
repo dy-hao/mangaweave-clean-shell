@@ -4,7 +4,7 @@ MangaWeave 是一个 Android 通用阅读器与自定义规则引擎。它负责
 
 首次安装后应用不附带任何站点。你需要自行导入或添加有权使用的规则与网址。请仅访问自己有权访问的内容，并确保相关行为符合所在地法律法规、站点服务条款和版权要求。
 
-本分支为 **Clean Shell 纯净壳**，`applicationId` 为 `app.mangaweave.clean`，可与 `app.mangaweave` 自用版同时安装，数据相互独立。当前版本为 `1.0.9-clean.1`（versionCode 12），可从旧纯净壳覆盖升级并保留书库。
+本分支为 **Clean Shell 纯净壳**，`applicationId` 为 `app.mangaweave.clean`，可与 `app.mangaweave` 自用版同时安装，数据相互独立。当前版本为 `1.0.9-clean.2`（versionCode 12），可从旧纯净壳覆盖升级并保留书库。
 
 ## 功能
 
