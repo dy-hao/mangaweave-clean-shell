@@ -92,6 +92,30 @@ MangaWeave 是一个 Android 阅读器与自定义规则引擎，负责执行 JS
 
 如果仓库未包含 Gradle Wrapper，可使用本机 Gradle 8.x 执行同等任务。签名信息通过 `local.properties`（已被忽略）或环境变量提供，不应提交密钥、密码或个人路径。
 
+### 版本号
+
+版本号只有一个来源：根目录 `version.properties` 的 `versionName`（`MAJOR.MINOR.PATCH`）。
+`versionCode` 由构建脚本派生，不需要也不应手写：
+
+```text
+versionCode = MAJOR * 10000 + MINOR * 100 + PATCH
+1.0.10 -> 10010
+1.1.0  -> 10100
+2.0.0  -> 20000
+```
+
+发版时只改 `version.properties` 中的一行，例如修复版：
+
+```ini
+versionName=1.0.11
+```
+
+构建产物命名为 `MangaWeave-<versionName>-<versionCode>.apk`，设置页「关于」同时显示 `versionName` 与 `versionCode`。
+
+### 持续集成
+
+`.github/workflows/android-ci.yml` 在 push 到 `release-signing`、提交 PR 或手动触发时运行，依次执行单测、`:app:lintRelease` 和 `:app:assembleRelease`。每个检查是独立步骤，失败时会直接显示是哪一步。流水线只显式执行 `:app` 与 `:source-rule` 的任务，不参与发布的其它子项目/产物不会影响结果。CI 没有签名密钥时会产出未签名 APK，`assembleRelease` 仍可通过。
+
 `fixture/siteA`、`fixture/siteB` 是仅用于离线测试的虚构站点，不是内置源、推荐源或内容目录；它们不会打包进 APK。`fixture` 与 `tools` 中的脚本只应包含 `localhost`、保留域名或公共网络检测地址，不得写入真实站点规则、私有服务器地址、token、Cookie 或个人分享码。
 
 ## 隐私与数据

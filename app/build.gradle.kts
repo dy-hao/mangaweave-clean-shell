@@ -6,6 +6,32 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// 版本号唯一来源：根目录 version.properties 的 versionName（MAJOR.MINOR.PATCH）。
+// versionCode 由 versionName 按固定规则派生，避免两者脱节：
+//   versionCode = MAJOR * 10000 + MINOR * 100 + PATCH
+// 例：1.0.10 -> 10010。
+val versionProps = Properties().apply {
+    val f = rootProject.file("version.properties")
+    check(f.exists()) { "缺少版本号唯一来源文件 version.properties" }
+    f.inputStream().use { load(it) }
+}
+
+val appVersionName: String = requireNotNull(versionProps.getProperty("versionName")) {
+    "version.properties 缺少 versionName"
+}.trim()
+
+val versionSegments = appVersionName.split(".")
+require(versionSegments.size == 3 && versionSegments.all { it.toIntOrNull() != null }) {
+    "versionName 必须为 MAJOR.MINOR.PATCH 且每段为非负整数，当前为 $appVersionName"
+}
+val versionMajor = versionSegments[0].toInt()
+val versionMinor = versionSegments[1].toInt()
+val versionPatch = versionSegments[2].toInt()
+require(versionMinor < 100 && versionPatch < 100) {
+    "versionName 的 MINOR/PATCH 必须小于 100，才能保证派生 versionCode 唯一，当前为 $appVersionName"
+}
+val appVersionCode: Int = versionMajor * 10_000 + versionMinor * 100 + versionPatch
+
 // 签名信息从 local.properties（已被 .gitignore 排除）或环境变量读取，不落库。
 // local.properties 键名：mangaweave.keystore / mangaweave.keystore.password /
 //                    mangaweave.key.alias / mangaweave.key.password
@@ -19,6 +45,15 @@ fun signingProp(key: String, env: String): String? =
     signingProps.getProperty(key)?.takeIf { it.isNotBlank() }
         ?: System.getenv(env)?.takeIf { it.isNotBlank() }
 
+// CI 或未配置签名时仍可完成 assembleRelease（产出未签名 APK），
+// 只有密钥、别名、密码齐全且文件存在时才启用 release 签名。
+val releaseKeystorePath = signingProp("mangaweave.keystore", "MW_KEYSTORE_FILE")
+val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
+    !signingProp("mangaweave.keystore.password", "MW_KEYSTORE_PASSWORD").isNullOrBlank() &&
+    !signingProp("mangaweave.key.alias", "MW_KEY_ALIAS").isNullOrBlank() &&
+    !signingProp("mangaweave.key.password", "MW_KEY_PASSWORD").isNullOrBlank() &&
+    rootProject.file(releaseKeystorePath).exists()
+
 android {
     namespace = "app.mangaweave"
     compileSdk = 35
@@ -27,8 +62,8 @@ android {
         applicationId = "app.mangaweave"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.0.10"
+        versionCode = appVersionCode
+        versionName = appVersionName
     }
 
     buildFeatures {
@@ -48,17 +83,22 @@ android {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
 
+    lint {
+        // 冻结存量问题；本次改动新增的 lint 错误仍会让 CI 失败。
+        baseline = file("lint-baseline.xml")
+    }
+
     signingConfigs {
-        create("release") {
-            // 沿用历史 debug 证书，保证老用户可覆盖升级、不丢数据。
-            signingProp("mangaweave.keystore", "MW_KEYSTORE_FILE")?.let { path ->
-                storeFile = rootProject.file(path)
+        if (hasReleaseSigning) {
+            create("release") {
+                // 沿用历史 debug 证书，保证老用户可覆盖升级、不丢数据。
+                storeFile = rootProject.file(releaseKeystorePath!!)
+                storePassword = signingProp("mangaweave.keystore.password", "MW_KEYSTORE_PASSWORD")
+                keyAlias = signingProp("mangaweave.key.alias", "MW_KEY_ALIAS")
+                keyPassword = signingProp("mangaweave.key.password", "MW_KEY_PASSWORD")
+                enableV2Signing = true
+                enableV3Signing = true
             }
-            storePassword = signingProp("mangaweave.keystore.password", "MW_KEYSTORE_PASSWORD")
-            keyAlias = signingProp("mangaweave.key.alias", "MW_KEY_ALIAS")
-            keyPassword = signingProp("mangaweave.key.password", "MW_KEY_PASSWORD")
-            enableV2Signing = true
-            enableV3Signing = true
         }
     }
 
@@ -66,11 +106,20 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            // 未配置签名（如 CI）时保持未签名，assembleRelease 仍可成功执行。
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+        }
+    }
+
+    // 产物文件名带版本号与 versionCode，便于区分覆盖安装包。
+    applicationVariants.all {
+        outputs.all {
+            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
+                "MangaWeave-$appVersionName-$appVersionCode.apk"
         }
     }
 }
