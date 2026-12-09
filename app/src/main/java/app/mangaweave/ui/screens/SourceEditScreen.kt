@@ -39,20 +39,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.mangaweave.data.BuiltinSources
 import app.mangaweave.data.HealthEvent
 import app.mangaweave.data.SourceInfo
+import app.mangaweave.net.SourceVerificationState
 import app.mangaweave.rule.ParsedRule
 import app.mangaweave.rule.RuleValidator
 import app.mangaweave.ui.components.ErrorCard
 import app.mangaweave.ui.components.Pill
 import app.mangaweave.ui.components.relativeTime
+import app.mangaweave.ui.components.formatTime
 import app.mangaweave.ui.components.rememberApp
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonParser
@@ -67,9 +69,12 @@ fun SourceEditScreen(
     sourceId: String,
     onBack: () -> Unit,
     onToast: (String) -> Unit,
+    onVerify: (String, String) -> Unit = { _, _ -> },
 ) {
     val app = rememberApp()
     val scope = rememberCoroutineScope()
+    val verificationVersion by app.container.gateway.verification.version
+        .collectAsStateWithLifecycle()
 
     var source by remember(sourceId) { mutableStateOf(app.container.sourceRepository.get(sourceId)) }
     var name by remember { mutableStateOf(source?.name.orEmpty()) }
@@ -80,34 +85,6 @@ fun SourceEditScreen(
     var testOk by remember { mutableStateOf(false) }
     var events by remember { mutableStateOf(if (source != null) app.container.sourceRepository.recentEvents(sourceId) else emptyList()) }
     var confirmDelete by remember { mutableStateOf(false) }
-
-    val builtinLatest = source?.builtinKey?.takeIf { it.isNotBlank() }
-        ?.let { app.container.builtinSources.latestVersion(it) } ?: 0
-    val hasBuiltinUpdate = source?.let { app.container.builtinSources.hasUpdate(it) } == true
-    val builtinModified = source?.let { app.container.builtinSources.isModifiedByUser(it) } == true
-
-    fun applyBuiltinUpdate() {
-        val current = source ?: return
-        val rule = app.container.builtinSources.rule(current.builtinKey) ?: return
-        app.container.sourceRepository.applyBuiltinRule(
-            current.id,
-            current.builtinKey,
-            rule,
-            builtinLatest,
-            BuiltinSources.hash(rule),
-        )
-        app.container.gateway.invalidate(sourceId)
-        source = app.container.sourceRepository.get(sourceId)
-        ruleText = source?.ruleJson?.let { pretty(it) } ?: ruleText
-        onToast("已更新到内置规则 v$builtinLatest")
-    }
-
-    fun keepMyRule() {
-        val current = source ?: return
-        app.container.sourceRepository.markBuiltinVersion(current.id, builtinLatest)
-        source = app.container.sourceRepository.get(sourceId)
-        onToast("已保留当前规则，不再提示这一版更新")
-    }
 
     val parsed = remember(ruleText) { runCatching { ParsedRule.parse(ruleText) } }
     val issues = parsed.getOrNull()?.let { RuleValidator.validate(it) }.orEmpty()
@@ -201,41 +178,6 @@ fun SourceEditScreen(
                 .padding(bottom = 32.dp),
         ) {
             Spacer(Modifier.height(8.dp))
-            if (hasBuiltinUpdate) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            "内置规则有更新（v$builtinLatest）",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            if (builtinModified) {
-                                "你修改过这份规则，更新会覆盖你的改动；也可以继续保留当前规则。"
-                            } else {
-                                "更新只替换规则内容，不影响书架、章节与阅读进度。"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { keepMyRule() }, shape = RoundedCornerShape(12.dp)) {
-                                Text("保留我的规则")
-                            }
-                            Button(onClick = { applyBuiltinUpdate() }, shape = RoundedCornerShape(12.dp)) {
-                                Text("更新到 v$builtinLatest")
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-            }
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
@@ -255,6 +197,73 @@ fun SourceEditScreen(
                     )
                 }
                 Switch(checked = enabled, onCheckedChange = { enabled = it; save(showToast = false) })
+            }
+
+            Spacer(Modifier.height(14.dp))
+            // 读取 version 仅用于在验证页返回后触发重组；状态本身按源从持久化存储读取。
+            @Suppress("UNUSED_EXPRESSION") verificationVersion
+            val verification = app.container.gateway.verificationState(sourceId)
+            val verificationColor = when (verification.status) {
+                SourceVerificationState.STATUS_VERIFIED -> MaterialTheme.colorScheme.tertiary
+                SourceVerificationState.STATUS_INVALID -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("人工验证", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        Pill(
+                            when (verification.status) {
+                                SourceVerificationState.STATUS_VERIFIED -> "已验证"
+                                SourceVerificationState.STATUS_INVALID -> "已失效"
+                                else -> "未验证"
+                            },
+                            verificationColor.copy(alpha = 0.14f),
+                            verificationColor,
+                        )
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        buildString {
+                            if (verification.verifiedAt > 0) {
+                                append("最近验证：${formatTime(verification.verifiedAt)}。")
+                            }
+                            append(
+                                if (verification.status == SourceVerificationState.STATUS_INVALID) {
+                                    verification.message.ifBlank { "Cookie 可能已失效，请重新验证。" }
+                                } else {
+                                    "验证后 Cookie 与 WebView UA 会复用于列表、搜索、筛选、详情、章节和图片。"
+                                },
+                            )
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(9.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                val site = app.container.gateway.siteOf(sourceId)
+                                val url = verificationStartUrl(site?.indexUrl)
+                                    .ifBlank { site?.domain?.let { "https://$it/" }.orEmpty() }
+                                onVerify(sourceId, url.orEmpty())
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text(if (verification.status == SourceVerificationState.STATUS_UNVERIFIED) "验证这个源" else "重新验证")
+                        }
+                        if (verification.verifiedAt > 0) {
+                            TextButton(onClick = {
+                                app.container.gateway.verification.clear(sourceId)
+                                onToast("已清除该源的验证状态与 UA（Cookie 保留到过期）")
+                            }) { Text("清除状态") }
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -398,9 +407,6 @@ fun SourceEditScreen(
             text = { Text("源规则会被移除，已收藏作品的其他源不受影响；仅剩该源的条目将无法打开。") },
             confirmButton = {
                 TextButton(onClick = {
-                    source?.takeIf { it.origin == "builtin" }?.builtinKey
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { app.container.preferences.dismissBuiltin(it) }
                     app.container.sourceRepository.delete(sourceId)
                     app.container.gateway.invalidate(sourceId)
                     confirmDelete = false

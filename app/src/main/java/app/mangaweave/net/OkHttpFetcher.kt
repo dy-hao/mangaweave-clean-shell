@@ -82,6 +82,9 @@ class OkHttpFetcher(private val client: OkHttpClient) : HttpFetcher {
                 status = response.code,
                 body = text,
                 contentType = contentType,
+                headers = response.headers.names().associateWith { name ->
+                    response.header(name).orEmpty()
+                },
                 timing = timing.snapshot(
                     bytes = bytes.size.toLong(),
                     protocol = response.protocol.toString(),
@@ -189,7 +192,7 @@ class OkHttpFetcher(private val client: OkHttpClient) : HttpFetcher {
                 .cookieJar(cookieJar)
                 .dns(Ipv4FirstDns)
                 .connectTimeout(10, TimeUnit.SECONDS)
-                // 页面/接口响应通常 < 5s。实测 18manga 等站点偶发「连接建立后不回数据」，
+                // 页面/接口响应通常 < 5s。部分站点偶发「连接建立后不回数据」，
                 // 35s 读超时会让列表白等半分钟再重试；收紧到 15s，让坏连接尽快被丢弃重试。
                 // readTimeout 按「单次 socket 读」计时，大图只要持续有数据就不会被误杀。
                 .readTimeout(15, TimeUnit.SECONDS)
@@ -245,6 +248,22 @@ class PrefsCookieJar(context: Context, name: String) : CookieJar {
         val list = loadForRequest(parsed)
         if (list.isEmpty()) return null
         return list.joinToString("; ") { "${it.name}=${it.value}" }
+    }
+
+    /**
+     * 验证失效后移除旧会话 Cookie（如 cf_clearance / sessionid），但保留站点首访所需的其他 Cookie。
+     * 否则即使验证状态已标记失效，OkHttp 仍会从 Jar 自动附上过期值，导致每次重试撞同一堵墙。
+     */
+    fun removeCookieNames(names: Set<String>) {
+        if (names.isEmpty()) return
+        val wanted = names.map { it.lowercase() }.toSet()
+        for ((host, cookies) in store) {
+            val kept = cookies.filterNot { it.name.lowercase() in wanted }
+            if (kept.size != cookies.size) {
+                if (kept.isEmpty()) store.remove(host) else store[host] = kept.toMutableList()
+                persist(host)
+            }
+        }
     }
 
     /** 把 WebView CookieManager 返回的 "a=b; c=d" 回写进本 Cookie 仓；域名不匹配则忽略。 */

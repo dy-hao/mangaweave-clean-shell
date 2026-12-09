@@ -91,20 +91,14 @@ data class SourceInfo(
     val lastOkAt: Long = 0,
     val createdAt: Long = 0,
     val workCount: Int = 0,
-    /** 内置源稳定标识（与安装包 assets/builtin_sources/manifest.json 的 key 一致）；用户自建为空。 */
-    val builtinKey: String = "",
-    /** builtin / user */
-    val origin: String = "user",
-    /** 已应用的内置规则版本；小于安装包版本表示有更新。 */
-    val builtinVersion: Int = 0,
-    /** 上一次由安装包写入的规则指纹；与当前规则不一致说明用户改过。 */
-    val builtinHash: String = "",
-    /** 远程 feed 的稳定 key；非空表示这一行由远程源同步维护。 */
-    val feedKey: String = "",
-    /** 已应用的远程 feed 版本（feed 内单调递增）；小于远程版本表示有更新。 */
-    val feedVersion: Long = 0,
-    /** 上一次由远程 feed 写入的规则指纹；与当前规则不一致说明用户改过。 */
-    val feedHash: String = "",
+    /** none / verified / expired；与验证 Cookie、UA 一起持久化，编辑规则不清空。 */
+    val verifyState: String = "none",
+    /** 最近一次人工验证成功的时间（毫秒）；0 表示从未验证。 */
+    val verifyAt: Long = 0,
+    /** 通过验证的 WebView UA；页面与图片请求都复用它。 */
+    val verifyUa: String = "",
+    /** 通过验证时 CookieManager 返回的完整 Cookie 头。 */
+    val verifyCookie: String = "",
 )
 
 data class MigrationLog(

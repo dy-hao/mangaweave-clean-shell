@@ -140,7 +140,7 @@ object RuleValidator {
         }
         if (api?.pageApi == null) {
             val gallery = site.galleryRule
-            // item 可选：单图/页规则只用 image + chapterPageUrl（如 3hentai），
+            // item 可选：单图/页规则可以只用 image + chapterPageUrl，
             // 只有 item 与 image 同时为空才无法取图。
             if (gallery?.item == null && gallery?.image == null) {
                 issues.add(Issue("error", "galleryRule.item 与 image 均为空，无法读取章节图片"))

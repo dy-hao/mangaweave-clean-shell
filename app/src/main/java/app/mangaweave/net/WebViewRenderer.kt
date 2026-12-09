@@ -73,17 +73,17 @@ class WebViewRenderer(
                 web.settings.loadsImagesAutomatically = true
                 web.settings.useWideViewPort = true
                 web.settings.loadWithOverviewMode = true
-                // 92mh 等站点正文图片仍是 http，页面本身是 https；不放开混合内容会白屏。
+                // 部分站点正文图片仍是 http，页面本身是 https；不放开混合内容会白屏。
                 web.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                 web.settings.javaScriptCanOpenWindowsAutomatically = false
                 web.settings.setSupportMultipleWindows(false)
                 // 页面内的 XHR/fetch 用的是 WebSettings 的 UA，而不是 loadUrl 的附加头；
-                // SPA 站点（Kemono）的接口会校验 UA，必须把规则 UA 同步进去。
+                // 部分 SPA 站点的接口会校验 UA，必须把规则 UA 同步进去。
                 headers.entries.firstOrNull { it.key.equals("user-agent", true) }
                     ?.value?.takeIf { it.isNotBlank() }
                     ?.let { web.settings.userAgentString = it }
                 // 脱离窗口的 WebView 默认布局为 0×0，IntersectionObserver 型懒加载
-                // （腾讯动漫按可视区域分批注入图片）只会加载前 2~3 张。先给一个手机尺寸。
+                // （按可视区域分批注入图片）只会加载前 2~3 张。先给一个手机尺寸。
                 web.layout(0, 0, 1080, 1920)
                 headers["user-agent"]?.takeIf { it.isNotBlank() }?.let { web.settings.userAgentString = it }
 
@@ -95,7 +95,7 @@ class WebViewRenderer(
                 cookieManager.setAcceptCookie(true)
                 cookieManager.setAcceptThirdPartyCookies(web, true)
                 installCookies(url)
-                // 规则里显式声明的 Cookie（如 bilimanga 的 night=0）只存在于请求头里，
+                // 规则里显式声明的 Cookie 只存在于请求头里，
                 // WebView 的 loadUrl 不会带 Cookie 头；必须写进 CookieManager，
                 // 否则站点会返回缺少 ReadParams 的空壳页，懒加载脚本也就没有图片可注入。
                 headers.entries.firstOrNull { it.key.equals("cookie", true) }
@@ -116,7 +116,7 @@ class WebViewRenderer(
                 // 若不记录就会把错误页当成正文交给规则层（表现为「0 章」而不是可重试的失败）。
                 var mainFrameHttpCode = 0
                 var mainFrameNetError = 0
-                // 部分站点（漫画100）解码出 blob 图后立刻 revokeObjectURL，等页面加载完再取就失效了。
+                // 部分站点解码出 blob 图后立刻 revokeObjectURL，等页面加载完再取就失效了。
                 // 必须在页面脚本执行前挂钩，保存 createObjectURL 的 Blob 引用并拦截 revoke。
                 web.webViewClient = object : WebViewClient() {
                     override fun onPageStarted(view: WebView?, u: String?, favicon: android.graphics.Bitmap?) {
@@ -273,7 +273,7 @@ class WebViewRenderer(
                         ) break
                         // 一张有效图都没有：确认 DOM 已经展开再收工，避免把还没渲染的空白页交出去。
                         // 挑战页会一直等到截止时间，给 Cloudflare/JS 验证留出完成时间。
-                        // 普通页也等到约 15s：Kemono 这类 SPA 的首屏由接口返回后才注入。
+                        // 普通页也等到约 15s：部分 SPA 的首屏由接口返回后才注入。
                         val noImageRounds = 100
                         if (!challenging && !scrollToEnd && images == 0 && selectorHits <= 0 &&
                             round >= noImageRounds
@@ -287,7 +287,7 @@ class WebViewRenderer(
                     }
                     // 兜底：把仍带 data-original/data-src 的懒加载图补上 src
                     web.evaluateJavascript(LAZY_SRC_JS) { }
-                    // 阅读图由页面 JS 解密后以 blob: URL 呈现（如漫画100 的 crypto-js）。
+                    // 阅读图由页面 JS 解密后以 blob: URL 呈现。
                     // blob 无法交给 OkHttp 下载，先转存成本地文件并把 img.src 改成 file://。
                     // 已把解密出的真实地址注入 img.src 时无需再等 blob。
                     val converted = if (injected > 0) 0 else withTimeoutOrNull(if (quick) 60_000 else 150_000) {
@@ -319,6 +319,11 @@ class WebViewRenderer(
                         // 不能把 502/404 错误页当成正文：首轮先重载，仍失败则明确报错，
                         // 让详情页显示可重试的错误，而不是「0 话」的假成功。
                         if (attempt < attempts - 1) continue
+                        if (lastHttpCode == 401 || lastHttpCode == 403 ||
+                            (challengeSeen && eval(web, CHALLENGE_JS) == "1")
+                        ) {
+                            throw app.mangaweave.rule.VerificationRequiredException(url = url)
+                        }
                         val reason = when {
                             lastNetError != 0 -> "网络错误 $lastNetError"
                             lastHttpCode >= 400 -> "HTTP $lastHttpCode"

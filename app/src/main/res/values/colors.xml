@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 与 Compose 主题 background 一致，启动页与首帧不闪色。 -->
+    <color name="splash_window_background">#F7F6FB</color>
+</resources>

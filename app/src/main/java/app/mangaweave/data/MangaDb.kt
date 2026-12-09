@@ -3,10 +3,8 @@ package app.mangaweave.data
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import app.mangaweave.rule.RuleParser
-import app.mangaweave.rule.SitePresets
 
-class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", null, 11) {
+class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", null, 14) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -109,13 +107,10 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
                 last_used_at INTEGER NOT NULL DEFAULT 0,
                 last_ok_at INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
-                builtin_key TEXT NOT NULL DEFAULT '',
-                origin TEXT NOT NULL DEFAULT 'user',
-                builtin_version INTEGER NOT NULL DEFAULT 0,
-                builtin_hash TEXT NOT NULL DEFAULT '',
-                feed_key TEXT NOT NULL DEFAULT '',
-                feed_version INTEGER NOT NULL DEFAULT 0,
-                feed_hash TEXT NOT NULL DEFAULT ''
+                verify_state TEXT NOT NULL DEFAULT 'none',
+                verify_at INTEGER NOT NULL DEFAULT 0,
+                verify_ua TEXT NOT NULL DEFAULT '',
+                verify_cookie TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent(),
         )
@@ -183,7 +178,27 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
             )
             """.trimIndent(),
         )
+        db.execSQL(
+            """
+            CREATE TABLE download(
+                chapter_id INTEGER PRIMARY KEY,
+                entry_id INTEGER NOT NULL,
+                work_id TEXT NOT NULL,
+                source_id TEXT NOT NULL,
+                chapter_url TEXT NOT NULL,
+                chapter_title TEXT NOT NULL DEFAULT '',
+                dir TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'queued',
+                total INTEGER NOT NULL DEFAULT 0,
+                done INTEGER NOT NULL DEFAULT 0,
+                error TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
         db.execSQL("CREATE INDEX idx_entry_work ON source_entry(work_id)")
+        db.execSQL("CREATE INDEX idx_download_work ON download(work_id)")
         db.execSQL("CREATE INDEX idx_chapter_entry ON chapter(entry_id)")
         db.execSQL("CREATE INDEX idx_history_time ON history(read_at DESC)")
         db.execSQL("CREATE INDEX idx_history_work ON history(work_id, read_at DESC)")
@@ -211,14 +226,6 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
             db.execSQL("DELETE FROM history WHERE chapter_title='开始阅读'")
             db.execSQL("DELETE FROM work_progress WHERE chapter_name='开始阅读'")
         }
-        if (oldVersion < 4) {
-            // 内置 G 社规则升级为站点自己的分页「热门更新」feed（/dayup/page/N，100 页）。
-            val json = RuleParser.siteToJson(SitePresets.gmh())
-            db.execSQL(
-                "UPDATE source SET rule_json=? WHERE name=? AND (domain LIKE ? OR domain LIKE ?)",
-                arrayOf(json, "G社漫画", "%g-mh.org%", "%baozimh%"),
-            )
-        }
         if (oldVersion < 5) {
             // 1) 存量伪章节再兜一遍：繁体/简体入口文案都不能当章节。
             db.execSQL(
@@ -230,20 +237,6 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
             db.execSQL(
                 "DELETE FROM work_progress WHERE TRIM(chapter_name) IN ('开始阅读','開始閱讀','开始观看','開始觀看','继续阅读','繼續閱讀')",
             )
-            // 2) G 社 feed 换到主站域名：g-mh.org 镜像经常 30s+ 不返回，分页会一直转圈。
-            val json = RuleParser.siteToJson(SitePresets.gmh())
-            db.execSQL(
-                "UPDATE source SET rule_json=? WHERE name=? AND (domain LIKE ? OR domain LIKE ?)",
-                arrayOf(json, "G社漫画", "%g-mh.org%", "%baozimh%"),
-            )
-        }
-        if (oldVersion < 6) {
-            // 主域个别分页会被 Cloudflare 挑战(403)；规则里声明镜像域名，引擎自动换域名重试。
-            val json = RuleParser.siteToJson(SitePresets.gmh())
-            db.execSQL(
-                "UPDATE source SET rule_json=? WHERE name=? AND (domain LIKE ? OR domain LIKE ?)",
-                arrayOf(json, "G社漫画", "%g-mh.org%", "%baozimh%"),
-            )
         }
         if (oldVersion < 7) {
             // 发现页源卡片需要「上次使用 / 最近解析成功」两个时间点；
@@ -251,41 +244,8 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
             db.execSQL("ALTER TABLE source ADD COLUMN last_used_at INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE source ADD COLUMN last_ok_at INTEGER NOT NULL DEFAULT 0")
         }
-        if (oldVersion < 8) {
-            // 内置源：builtin_key 为稳定标识，origin 区分内置/用户自建，
-            // builtin_hash 记录「上一次由安装包写入的规则指纹」，用来判断用户是否改过。
-            // 只加列，不删除、不覆盖任何既有行；匹配与回填在 BuiltinSourceSeeder 里做。
-            db.execSQL("ALTER TABLE source ADD COLUMN builtin_key TEXT NOT NULL DEFAULT ''")
-            db.execSQL("ALTER TABLE source ADD COLUMN origin TEXT NOT NULL DEFAULT 'user'")
-            db.execSQL("ALTER TABLE source ADD COLUMN builtin_version INTEGER NOT NULL DEFAULT 0")
-            db.execSQL("ALTER TABLE source ADD COLUMN builtin_hash TEXT NOT NULL DEFAULT ''")
-        }
-        if (oldVersion < 9) {
-            // 远程源同步：feed_key 对应远程 feed 的稳定 key，feed_version 为已应用版本，
-            // feed_hash 记录上次由 feed 写入的规则指纹（规则被用户改过后不再自动覆盖）。
-            db.execSQL("ALTER TABLE source ADD COLUMN feed_key TEXT NOT NULL DEFAULT ''")
-            db.execSQL("ALTER TABLE source ADD COLUMN feed_version INTEGER NOT NULL DEFAULT 0")
-            db.execSQL("ALTER TABLE source ADD COLUMN feed_hash TEXT NOT NULL DEFAULT ''")
-        }
-        if (oldVersion < 10) {
-            // v9 的全新安装建表语句漏了 feed_* 三列（老库升级路径有），会导致启动读源时崩溃。
-            // 这里按列存在性补齐，既修复「v9 新装库」，也不影响已经升级过的 v9 老库。
-            val columns = mutableSetOf<String>()
-            db.rawQuery("PRAGMA table_info(source)", null).use { cursor ->
-                while (cursor.moveToNext()) columns.add(cursor.getString(1))
-            }
-            if ("feed_key" !in columns) {
-                db.execSQL("ALTER TABLE source ADD COLUMN feed_key TEXT NOT NULL DEFAULT ''")
-            }
-            if ("feed_version" !in columns) {
-                db.execSQL("ALTER TABLE source ADD COLUMN feed_version INTEGER NOT NULL DEFAULT 0")
-            }
-            if ("feed_hash" !in columns) {
-                db.execSQL("ALTER TABLE source ADD COLUMN feed_hash TEXT NOT NULL DEFAULT ''")
-            }
-        }
         if (oldVersion < 11) {
-            // 收藏更新检测：每个作品一行，记录服务器/本地最近一次看到的章节签名。
+            // 收藏更新检测：每个作品一行，记录本机最近一次看到的章节签名。
             // 打开详情即视为「已读」，new_count 清零；旧库升级不预置数据。
             db.execSQL(
                 """
@@ -308,6 +268,49 @@ class MangaDb(context: Context) : SQLiteOpenHelper(context, "mangaweave.db", nul
                 )
                 """.trimIndent(),
             )
+        }
+        if (oldVersion < 12) {
+            // 章节离线下载：每章一行元数据，图片本身按页存放在 files/downloads/<work>/<chapter>/。
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS download(
+                    chapter_id INTEGER PRIMARY KEY,
+                    entry_id INTEGER NOT NULL,
+                    work_id TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    chapter_url TEXT NOT NULL,
+                    chapter_title TEXT NOT NULL DEFAULT '',
+                    dir TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'queued',
+                    total INTEGER NOT NULL DEFAULT 0,
+                    done INTEGER NOT NULL DEFAULT 0,
+                    error TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_download_work ON download(work_id)")
+        }
+        if (oldVersion < 13) {
+            // 人工过盾会话：状态、时间、真实 WebView UA 与 Cookie 一起持久化。
+            // 编辑规则只改 rule_json 等列，不会清掉这里的验证材料。
+            val columns = mutableSetOf<String>()
+            db.rawQuery("PRAGMA table_info(source)", null).use { cursor ->
+                while (cursor.moveToNext()) columns.add(cursor.getString(1))
+            }
+            if ("verify_state" !in columns) {
+                db.execSQL("ALTER TABLE source ADD COLUMN verify_state TEXT NOT NULL DEFAULT 'none'")
+            }
+            if ("verify_at" !in columns) {
+                db.execSQL("ALTER TABLE source ADD COLUMN verify_at INTEGER NOT NULL DEFAULT 0")
+            }
+            if ("verify_ua" !in columns) {
+                db.execSQL("ALTER TABLE source ADD COLUMN verify_ua TEXT NOT NULL DEFAULT ''")
+            }
+            if ("verify_cookie" !in columns) {
+                db.execSQL("ALTER TABLE source ADD COLUMN verify_cookie TEXT NOT NULL DEFAULT ''")
+            }
         }
     }
 }

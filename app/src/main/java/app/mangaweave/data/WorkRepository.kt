@@ -12,6 +12,14 @@ import java.util.UUID
 
 data class EntryRef(val workId: String, val entryId: Long, val created: Boolean)
 
+private data class ChapterRow(
+    val id: Long,
+    val title: String,
+    val number: Double,
+    val remoteUrl: String,
+    val chapterId: String,
+)
+
 /** 源卡片用的聚合信息：最近阅读、章节库最后落库时间、最近一次发现新章节。 */
 data class SourceUsage(
     val lastReadAt: Long = 0,
@@ -409,10 +417,46 @@ class WorkRepository(
             real.forEachIndexed { index, item ->
                 if (item.url.isBlank()) return@forEachIndexed
                 val number = parseChapterNumber(item.title) ?: (index + 1).toDouble()
+                // 章节 URL 可能带会话签名/时效参数，详情刷新后同章地址会变化。
+                // 先按站点 chapter_id 找同一章，再按章节号兜底；只更新 URL，保留阅读进度与下载关联。
                 val existing = dbw.rawQuery(
-                    "SELECT id, title, number FROM chapter WHERE entry_id=? AND remote_url=?",
-                    arrayOf(entryId.toString(), item.url),
-                ).use { c -> if (c.moveToNext()) Triple(c.getLong(0), c.getString(1), c.getDouble(2)) else null }
+                    "SELECT id, title, number, remote_url, chapter_id FROM chapter " +
+                        "WHERE entry_id=? AND (remote_url=? OR (? <> '' AND chapter_id=?)) " +
+                        "ORDER BY (remote_url=?) DESC LIMIT 1",
+                    arrayOf(
+                        entryId.toString(), item.url, item.idCode, item.idCode, item.url,
+                    ),
+                ).use { c ->
+                    if (c.moveToNext()) {
+                        ChapterRow(
+                            id = c.getLong(0),
+                            title = c.getString(1),
+                            number = c.getDouble(2),
+                            remoteUrl = c.getString(3),
+                            chapterId = c.getString(4),
+                        )
+                    } else {
+                        null
+                    }
+                } ?: dbw.rawQuery(
+                    "SELECT id, title, number, remote_url, chapter_id FROM chapter " +
+                        "WHERE entry_id=? AND number=? ORDER BY id ASC LIMIT 1",
+                    arrayOf(entryId.toString(), number.toString()),
+                ).use { c ->
+                    if (c.moveToNext()) {
+                        val candidate = ChapterRow(
+                            id = c.getLong(0),
+                            title = c.getString(1),
+                            number = c.getDouble(2),
+                            remoteUrl = c.getString(3),
+                            chapterId = c.getString(4),
+                        )
+                        // 双方都有不同的站点 chapter_id 时，不能仅凭相同章节号合并。
+                        if (item.idCode.isBlank() || candidate.chapterId.isBlank()) candidate else null
+                    } else {
+                        null
+                    }
+                }
                 if (existing == null) {
                     dbw.insertOrThrow(
                         "chapter", null,
@@ -429,11 +473,21 @@ class WorkRepository(
                         },
                     )
                     added++
-                } else if (existing.second != item.title || existing.third != number) {
+                } else if (existing.title != item.title || existing.number != number ||
+                    existing.remoteUrl != item.url ||
+                    (item.idCode.isNotBlank() && existing.chapterId != item.idCode)
+                ) {
                     dbw.execSQL(
-                        "UPDATE chapter SET title=?, number=?, chapter_id=?, updated_at=? WHERE id=?",
-                        arrayOf(item.title, number, item.idCode, now, existing.first),
+                        "UPDATE chapter SET remote_url=?, title=?, number=?, chapter_id=?, updated_at=? WHERE id=?",
+                        arrayOf(item.url, item.title, number, item.idCode.ifBlank { existing.chapterId }, now, existing.id),
                     )
+                    if (existing.remoteUrl != item.url) {
+                        // 下载任务/记录也保存了解析时的章节 URL；失败重试应使用新地址。
+                        dbw.execSQL(
+                            "UPDATE download SET chapter_url=? WHERE entry_id=? AND chapter_id=?",
+                            arrayOf(item.url, entryId, existing.id),
+                        )
+                    }
                 }
             }
             // 清理陈旧行（例如旧版本落下的「开始阅读」伪章节）：仅删除那些
@@ -483,8 +537,6 @@ class WorkRepository(
         db.readableDatabase.rawQuery(
             """
             SELECT w.id AS work_id, e.id AS entry_id, e.source_id, e.remote_url,
-                   COALESCE(s.feed_key,'') AS feed_key,
-                   COALESCE(s.builtin_key,'') AS builtin_key,
                    (SELECT COUNT(*) FROM chapter c WHERE c.entry_id=e.id) AS local_count,
                    u.entry_id AS u_entry_id, u.chapter_count AS u_chapter_count,
                    u.latest_title AS u_latest_title, u.latest_url AS u_latest_url,
@@ -514,9 +566,7 @@ class WorkRepository(
                     WorkUpdateRow(
                         workId = c.str("work_id"),
                         entryId = entryId,
-                        sourceKey = c.strOr("feed_key").ifBlank {
-                            c.strOr("builtin_key").ifBlank { normalizeSourceKey(c.str("source_id")) }
-                        },
+                        sourceKey = c.str("source_id"),
                         remoteUrl = c.str("remote_url"),
                         chapterCount = c.intOr("u_chapter_count"),
                         latestTitle = c.strOr("u_latest_title"),
@@ -538,9 +588,7 @@ class WorkRepository(
                         workId = c.str("work_id"),
                         entryId = entryId,
                         sourceId = c.str("source_id"),
-                        sourceKey = c.strOr("feed_key").ifBlank {
-                            c.strOr("builtin_key").ifBlank { normalizeSourceKey(c.str("source_id")) }
-                        },
+                        sourceKey = c.str("source_id"),
                         remoteUrl = c.str("remote_url"),
                         localCount = c.intOr("local_count"),
                         previous = previous,
@@ -638,17 +686,6 @@ class WorkRepository(
                 match.groupValues[1].toDoubleOrNull()?.let { return it }
             }
             return null
-        }
-
-        fun normalizeSourceKey(raw: String): String {
-            var key = raw.trim()
-            for (prefix in listOf("feed:", "builtin:", "remote:")) {
-                if (key.lowercase().startsWith(prefix)) {
-                    key = key.substring(prefix.length)
-                    break
-                }
-            }
-            return key
         }
 
         /** 站点的入口按钮文案不是章节：空链接或只有「开始阅读」这一类提示词。 */

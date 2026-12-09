@@ -20,6 +20,8 @@ data class FetchResponse(
     val status: Int,
     val body: String,
     val contentType: String? = null,
+    /** 响应头（键名大小写不敏感由使用方处理）；用于识别 cf-mitigated: challenge。 */
+    val headers: Map<String, String> = emptyMap(),
     /** 分段网络计时（仅 Android 的 OkHttp 实现填充，单测里为 null）。 */
     val timing: FetchTiming? = null,
     /** 该响应是否来自 WebView 整页渲染（用于避免重复渲染同一个页面）。 */

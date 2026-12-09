@@ -11,6 +11,9 @@
 
     <style name="Theme.MangaWeave.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">#0E0D13</item>
+        <item name="splashDisc">#5B4BE0</item>
+        <item name="splashRing">#7B6BFF</item>
+        <item name="splashAccent">#FF9A7B</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>
         <item name="windowSplashScreenAnimationDuration">500</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/avd_splash</item>

@@ -29,7 +29,7 @@ data class SiteDef(
     /** 搜索结果页的列表规则；缺省回退 indexRule。 */
     val searchRule: ListRule? = null,
     /**
-     * 搜索前先访问的页面与需要提取的令牌（如 18manga 的 code/hash）。
+     * 搜索前先访问的页面与需要提取的令牌（如会话级 code/hash）。
      * 提取结果以 `{key}` 形式注入 searchUrl。
      */
     val searchPrepare: SearchPrepareDef? = null,
@@ -37,7 +37,7 @@ data class SiteDef(
     val headers: Map<String, String>? = null,
     /**
      * 只对**图片**请求强制 HTTP/1.1：部分站点的图片 CDN 在 HTTP/2 下读 body 会挂起。
-     * 页面请求不受影响——有些站点（如 bilimanga）的 WAF 恰好会拦 HTTP/1.1，必须保留 HTTP/2。
+     * 页面请求不受影响——有些站点的 WAF 会拦 HTTP/1.1，必须保留 HTTP/2。
      */
     val http1Only: Boolean? = null,
     val indexRule: ListRule? = null,
@@ -68,6 +68,8 @@ data class ExtDef(
     val note: String? = null,
     /** 站点确实没有可用的站内搜索时写明原因；聚合搜索会据此标注「不支持搜索」。 */
     val searchUnavailable: String? = null,
+    /** 该源可能出现人机验证，App 据此显示「验证这个源」入口；不代表每次请求都需要。 */
+    val manualVerification: Boolean? = null,
     /** 该源在部分网络下必须走代理才能访问；发现页据此把源按钮分到「需要代理」组。 */
     val requiresProxy: Boolean? = null,
     @SerializedName("createdAt") val createdAt: Long? = null,
@@ -206,7 +208,7 @@ data class GalleryRule(
     /**
      * 章内分页 URL 模板（第 1 页始终使用章节原始地址，本模板用于第 2 页及以后）。
      * 支持 {page:start:step} 与 {chapterSlug} {chapterUrl} {idCode:} {cidCode:} {domain}；
-     * 例：dm5 的 `https://m.dm5.com/{chapterSlug}-p{page:2}/`。
+     * 例：`https://example.test/{chapterSlug}-p{page:2}/`。
      */
     val chapterPageUrl: String? = null,
     /**
@@ -222,7 +224,14 @@ data class GalleryRule(
      * 不必逐页渲染/翻页。总数可从当前页选择器读取，也可写死。
      */
     val imageSequence: ImageSequenceDef? = null,
+    /** 章节正文没有完整 <img>，但脚本里有 `var xxx = ["..."]` 字符串数组时，直接取全部 URL。 */
+    val scriptImages: ScriptImagesDef? = null,
     val headers: Map<String, String>? = null,
+)
+
+data class ScriptImagesDef(
+    /** JS 变量名，如 chapterImages。 */
+    val variable: String = "",
 )
 
 data class ImageSequenceDef(

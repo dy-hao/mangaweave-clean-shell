@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动动画配色；由各配色的 splash ThemeOverlay 提供，保证 Android 12 以下的启动页跟随主题。 -->
+    <attr name="splashDisc" format="color" />
+    <attr name="splashRing" format="color" />
+    <attr name="splashAccent" format="color" />
+</resources>

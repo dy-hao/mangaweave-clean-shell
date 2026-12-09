@@ -1,0 +1,51 @@
+MangaWeave
+Copyright (C) 2026 MangaWeave contributors
+
+This repository is distributed under the GNU General Public License,
+version 3 (GPL-3.0-only), as stated in README.md.
+
+Third-party notices and provenance
+==================================
+
+Kotatsu (https://github.com/KotatsuApp/Kotatsu)
+- License: GNU General Public License v3.0.
+- The MangaWeave source contains comments describing interaction patterns
+  as "Kotatsu-like". A source-level comparison found no copied Kotatsu
+  implementation in this clean shell. No Kotatsu source files are included.
+- If a distributor later incorporates Kotatsu code, the corresponding
+  copyright notices and GPLv3 obligations must be retained in full.
+
+Mihon / Tachiyomi (https://github.com/mihonapp/mihon)
+- License: Apache License 2.0 (Tachiyomi/Mihon upstream).
+- Comments mention general UI patterns and explicitly state that Tachiyomi
+  extension APKs are not supported. No Mihon/Tachiyomi source files, icons,
+  or extension code are included.
+- If a distributor later incorporates Apache-2.0 code, retain its copyright,
+  license and NOTICE attribution and identify modified files as required by
+  section 4 of the Apache License 2.0.
+
+Yealico / HViewer (https://github.com/puredark/Yealico)
+- License: Apache License 2.0.
+- The JSON rule protocol is intentionally compatible with Yealico SiteRule
+  concepts such as five-part selectors and placeholders. This is protocol
+  compatibility, not inclusion of Yealico Java implementation code.
+- If a distributor later incorporates Yealico code, retain its copyright and
+  Apache-2.0 notices.
+
+Third-party libraries
+=====================
+
+This app uses AndroidX, Compose, Kotlin, OkHttp, Gson, jsoup, JsonPath,
+kotlinx.coroutines and ZXing. Their licenses are retained in the compiled
+APK where required. Before publishing a binary release, generate and ship
+an open-source-licenses screen or archive containing the complete notices
+for every dependency version actually bundled.
+
+No content providers
+===================
+
+This repository contains no production source rules, no feed URL, no update
+server, no crawling proxy and no access token. The HTML under fixture/siteA
+and fixture/siteB describes fictional works served by localhost only. Those
+fixtures and their tests are not catalog entries and are never packaged as
+app assets.

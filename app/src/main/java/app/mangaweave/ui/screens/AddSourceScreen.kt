@@ -196,7 +196,7 @@ fun AddSourceScreen(
                 val site: SiteDef = parsed.site
                 val resolvedName = name.ifBlank { site.name.orEmpty().ifBlank { "未命名源" } }
                 // 同一份源再次导入时复用既有行（按规范化域名 / 规则指纹 / 名称判定），
-                // 只更新规则，不新建第二条；内置源被再次导入时也不会变成重复项。
+                // 只更新规则，不新建第二条；同一源被再次导入时也不会变成重复项。
                 val same = savedId?.let { app.container.sourceRepository.get(it) }
                     ?: app.container.sourceRepository.findSameForImport(
                         domain = site.domain.orEmpty(),

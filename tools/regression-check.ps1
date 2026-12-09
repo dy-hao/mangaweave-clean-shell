@@ -4,7 +4,7 @@
 #   1. 底栏与启动页
 #   2. 阅读器与音量键翻页
 #   3. 阅读进度与阅读方向（默认正序 LTR）
-#   4. 远程源自动同步 + 内置源播种
+#   4. 零内置源与纯本地更新检测
 #   5. 发现页聚合搜索与源分组
 #   6. 书架 / 历史
 #
@@ -99,13 +99,9 @@ $discover = "app/src/main/java/app/mangaweave/ui/screens/DiscoverScreen.kt"
 $browse = "app/src/main/java/app/mangaweave/ui/screens/BrowseScreen.kt"
 $prefs = "app/src/main/java/app/mangaweave/data/PreferencesRepository.kt"
 $settings = "app/src/main/java/app/mangaweave/ui/screens/SettingsScreen.kt"
-$container = "app/src/main/java/app/mangaweave/AppContainer.kt"
-$app = "app/src/main/java/app/mangaweave/MangaWeaveApp.kt"
 $repos = "app/src/main/java/app/mangaweave/data/Repositories.kt"
-$builtin = "app/src/main/java/app/mangaweave/data/BuiltinSources.kt"
-$feedsync = "app/src/main/java/app/mangaweave/data/FeedSync.kt"
+$updateChecker = "app/src/main/java/app/mangaweave/data/UpdateChecker.kt"
 $gateway = "app/src/main/java/app/mangaweave/net/SourceGateway.kt"
-$manifest = "app/src/main/assets/builtin_sources/manifest.json"
 
 # ---------------------------------------------------------------------------
 # 1. 底栏与启动页
@@ -191,65 +187,22 @@ Assert-Contains $detail "onRead\(activeEntryId, chapter\.id, page\)" "继续阅�
 Assert-Contains $reader "initialPage\.coerceAtLeast\(0\)" "阅读器从保存页码启动"
 
 # ---------------------------------------------------------------------------
-# 4. 远程源自动同步 + 内置源播种
+# 4. 零内置源与纯本地更新检测
 # ---------------------------------------------------------------------------
 Write-Host ""
-Write-Host "[4/6] 远程源自动同步与内置源" -ForegroundColor Cyan
-Assert-FileExists $builtin "BuiltinSources.kt 存在"
-Assert-Contains $builtin "class BuiltinSources" "内置源目录存在"
-Assert-Contains $builtin "class BuiltinSourceSeeder" "内置源播种器存在"
-Assert-Contains $builtin "fun seed\(\)" "播种入口存在"
-Assert-Contains $builtin "fun hasUpdate\(" "内置源更新检测存在"
-Assert-Contains $builtin "fun canonicalJson\(" "规则内容规范化比较存在"
-Assert-Contains $builtin "fun hash\(" "规则指纹存在"
-Assert-Contains $builtin "fun normalizeDomain\(" "域名规范化存在"
-Assert-Contains $container "BuiltinSourceSeeder" "容器创建播种器"
-Assert-Contains $app "builtinSeeder\.seed\(\)" "启动时在 IO 协程播种内置源"
-Assert-Contains $app "startup\.seed\.start" "内置源播种有性能埋点"
-
-Assert-FileExists $feedsync "FeedSync.kt 存在"
-Assert-Contains $feedsync "class FeedSyncManager" "远程 feed 同步器存在"
-Assert-Contains $feedsync "data class FeedSyncResult" "同步结果模型存在"
-Assert-Contains $feedsync "suspend fun syncIfDue\(" "按间隔自动同步入口存在"
-Assert-Contains $feedsync "suspend fun sync\(trigger: String\)" "手动/自动同步入口存在"
-Assert-Contains $feedsync "fun apply\(" "feed 合并逻辑存在"
-Assert-Contains $feedsync "FEED_ID_PREFIX = `"feed:`"" "订阅新增源使用 feed: 前缀"
-Assert-Contains $container "val feedSync" "容器创建远程同步器"
-Assert-Contains $container "FeedSyncManager\(" "容器接线 FeedSyncManager"
-Assert-Contains $app "feedSync\.syncIfDue\(\)" "启动时自动同步"
-Assert-Contains $app "AUTO_SYNC_INTERVAL_MS" "自动同步有周期节流"
-Assert-Contains $prefs "val autoSyncEnabled" "自动同步开关偏好存在"
-Assert-Contains $prefs "val feedUrl" "订阅地址偏好存在"
-Assert-Contains $prefs "fun recordSyncResult" "同步结果落盘存在"
-Assert-Contains $settings "setAutoSyncEnabled" "设置页可开关自动同步"
-Assert-Contains $settings "feedSync\.sync\(" "设置页可立即同步"
-Assert-Contains $settings "远程源同步" "设置页有远程源同步分组"
-Assert-FileExists $manifest "内置源 manifest 存在"
+Write-Host "[4/6] 零内置源与纯本地更新检测" -ForegroundColor Cyan
+Assert-True (-not (Test-Path (Join-Path $root "app/src/main/java/app/mangaweave/data/BuiltinSources.kt"))) "内置源播种代码已移除" "BuiltinSources.kt 仍存在"
+Assert-True (-not (Test-Path (Join-Path $root "app/src/main/java/app/mangaweave/data/FeedSync.kt"))) "远程 feed 同步代码已移除" "FeedSync.kt 仍存在"
+Assert-True (-not (Test-Path (Join-Path $root "app/src/main/assets/builtin_sources"))) "内置源资产目录已移除" "builtin_sources 仍存在"
+Assert-True (-not (Test-Path (Join-Path $root "source-rule/src/main/java/app/mangaweave/rule/SitePresets.kt"))) "站点专属预设已移除" "SitePresets.kt 仍存在"
+Assert-True (-not [regex]::IsMatch([System.IO.File]::ReadAllText((Join-Path $root $prefs)), "DEFAULT_FEED_URL|autoSyncEnabled|feedUrl|KEY_FEED_URL")) "偏好中无 feed 地址或订阅开关" "仍有远程同步偏好"
+Assert-True (-not [regex]::IsMatch([System.IO.File]::ReadAllText((Join-Path $root $settings)), "远程源同步|feedSync|更新检测服务")) "设置页无订阅和服务器入口" "仍有远程同步/服务地址入口"
+Assert-Contains $updateChecker "收藏更新检测（纯本地）" "收藏更新检测明确为本机执行"
+Assert-True (-not [regex]::IsMatch([System.IO.File]::ReadAllText((Join-Path $root $updateChecker)), "fetchServer|postJson|serverUrl|serverError")) "更新检测不请求自有服务器" "仍有服务器检测链路"
+Assert-Contains $repos "fun findSameForImport" "自定义规则导入去重保留"
+Assert-Contains $repos "fun canonicalJson" "规则规范化比较保留"
+Assert-Contains $repos "fun normalizeDomain" "域名规范化保留"
 Assert-Contains $gateway "fun supportsSearch" "网关提供搜索能力判定"
-Assert-Contains $gateway "fun searchUnavailableReason" "网关提供不支持搜索原因"
-
-$manifestPath = Join-Path $root $manifest
-if (Test-Path $manifestPath) {
-    try {
-        # 显式 UTF-8：Windows PowerShell 5 默认按 ANSI 读文件会破坏中文源名。
-        $m = [System.IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json
-        $entries = @($m.sources)
-        Add-Pass ("manifest 可解析（" + $entries.Count + " 个源）")
-        if ($entries.Count -ge 1) { Add-Pass "manifest 声明了内置源" } else { Add-Fail "manifest 声明了内置源" "sources 为空" }
-        $missing = @()
-        $invalid = @()
-        foreach ($e in $entries) {
-            if (-not $e.file) { $invalid += "(空文件名)"; continue }
-            $p = Join-Path $root ("app/src/main/assets/builtin_sources/" + $e.file)
-            if (-not (Test-Path $p)) { $missing += $e.file; continue }
-            try { $null = [System.IO.File]::ReadAllText($p) | ConvertFrom-Json } catch { $invalid += $e.file }
-        }
-        if ($missing.Count -eq 0) { Add-Pass "manifest 的规则文件都存在" } else { Add-Fail "manifest 的规则文件都存在" ("缺失: " + ($missing -join ", ")) }
-        if ($invalid.Count -eq 0) { Add-Pass "所有内置规则都是合法 JSON" } else { Add-Fail "所有内置规则都是合法 JSON" ("非法: " + ($invalid -join ", ")) }
-    } catch {
-        Add-Fail "manifest 可解析" $_.Exception.Message
-    }
-}
 
 # ---------------------------------------------------------------------------
 # 5. 发现页聚合搜索与源分组
@@ -263,13 +216,10 @@ Assert-Contains $discover "SearchGroupMode\.SOURCE" "可按源分组"
 Assert-Contains $discover "SearchGroupMode\.CATEGORY" "可按分类分组"
 Assert-Contains $discover "按源" "结果页有『按源』入口"
 Assert-Contains $discover "按分类" "结果页有『按分类』入口"
-Assert-Contains $discover "SourceFilterGroup\(" "源筛选分组存在"
-Assert-Contains $discover "`"直连`"" "线路分组包含『直连』"
-Assert-Contains $discover "`"需要代理`"" "线路分组包含『需要代理』"
-Assert-Contains $discover "`"直连失败`"" "线路分组包含『直连失败』"
-Assert-Contains $discover "`"待检测`"" "线路分组包含『待检测』"
-Assert-Contains $gateway "fun probeRoutes\(" "线路批量检测支持并发、进度与取消"
-Assert-Contains $gateway "it\.isSuccessful" "线路探测只把 2xx 视为可用"
+Assert-Contains $discover "SourceFilterRow\(" "搜索结果有源筛选行"
+Assert-Contains $discover "sourceFilters = sourceFilters" "源筛选选项已传递到结果页"
+Assert-Contains $discover "仅浏览" "不支持搜索的源有『仅浏览』标识"
+Assert-Contains $discover "搜索会同时查找所有已启用源" "发现页说明聚合搜索范围"
 Assert-Contains $discover "我的源" "发现页有『我的源』列表"
 Assert-Contains $browse "最近搜索|recentSearch" "源内搜索支持最近搜索"
 Assert-Contains $discover "data class SearchSkip" "不支持搜索的源有独立模型"
@@ -564,11 +514,11 @@ if ($WithEmulator) {
         }
 
         function Test-Network {
-            # 模拟器通常禁 ICMP，改用 TCP 建连判断（规则 feed 与公共 DNS 二选一）。
+            # 模拟器通常禁 ICMP，改用公共 DNS 的 TCP 建连判断外网。
             $prev = $ErrorActionPreference
             $ErrorActionPreference = "Continue"
             try {
-                foreach ($target in @("8.163.96.182 8080", "1.1.1.1 80", "8.8.8.8 53")) {
+                foreach ($target in @("1.1.1.1 80", "8.8.8.8 53")) {
                     $out = & $script:adb shell "nc -z -w 3 $target; echo RC=`$?" 2>$null
                     if ((@($out) -join " ") -match 'RC=0') { return $true }
                 }
@@ -629,7 +579,7 @@ if ($WithEmulator) {
                 Add-Skip "模拟器 UI 验证" "APK 安装失败"
             } else {
                 $hasNetwork = Test-Network
-                if ($hasNetwork) { Add-Pass "模拟器可访问外网" } else { Add-Skip "模拟器可访问外网" "ping 8.8.8.8 失败；搜索/同步类检查会跳过" }
+                if ($hasNetwork) { Add-Pass "模拟器可访问外网" } else { Add-Skip "模拟器可访问外网" "公共 DNS 不可达；联网搜索检查会跳过" }
 
                 if ($FreshInstall) {
                     $null = Invoke-Adb @("shell", "pm", "clear", $Package)
@@ -711,7 +661,7 @@ if ($WithEmulator) {
                     }
                 }
 
-                # ---- 设置页：阅读方向 / 音量键 / 远程同步 ----
+                # ---- 设置页：阅读方向 / 音量键 / 本机更新检测 ----
                 Tap-Tab 3
                 Scroll-ToTop 3
                 $settingsReady = Wait-UiText "源管理" 15
@@ -721,18 +671,16 @@ if ($WithEmulator) {
                     Write-Host ("  [debug] 当前界面: " + ((Get-UiTexts) -join " | ")) -ForegroundColor DarkGray
                 } else {
                     Add-Pass "进入设置页"
-                    # 远程源同步在源列表下方；阅读设置在更下方，均向下滚动查找。
-                    $remoteNode = Scroll-UntilText "远程源同步" 6
-                    if ($remoteNode) {
-                        $syncTexts = Get-UiTexts
-                        Assert-True ($syncTexts -contains "远程源同步") "设置页有『远程源同步』" "未找到『远程源同步』"
-                        Assert-True ($syncTexts -contains "自动同步源规则") "设置页有『自动同步源规则』" "未找到『自动同步源规则』"
-                        $syncNow = Scroll-UntilText "立即同步" 3
-                        Assert-True ($null -ne $syncNow) "设置页有『立即同步』" "未找到『立即同步』"
+                    # 收藏更新在源列表下方；阅读设置在更下方，均向下滚动查找。
+                    $updateNode = Scroll-UntilText "收藏更新" 6
+                    if ($updateNode) {
+                        $updateTexts = Get-UiTexts
+                        Assert-True ($updateTexts -contains "收藏更新") "设置页有『收藏更新』" "未找到『收藏更新』"
+                        Assert-True ($updateTexts -contains "自动检测收藏更新") "设置页有本机更新检测开关" "未找到『自动检测收藏更新』"
+                        $checkNow = Scroll-UntilText "立即检测收藏更新" 3
+                        Assert-True ($null -ne $checkNow) "设置页有『立即检测收藏更新』" "未找到手动检测入口"
                     } else {
-                        Add-Fail "设置页有『远程源同步』" "滚动 6 次仍未找到"
-                        Add-Fail "设置页有『自动同步源规则』" "滚动 6 次仍未找到"
-                        Add-Fail "设置页有『立即同步』" "滚动 6 次仍未找到"
+                        Add-Fail "设置页有『收藏更新』" "滚动 6 次仍未找到"
                     }
                     # 「阅读方向」在「音量键翻页」上方，先找它再继续下滑。
                     $dirNode = Scroll-UntilText "阅读方向" 8
@@ -753,37 +701,16 @@ if ($WithEmulator) {
                     Add-Skip "音量键翻页默认开启" "未使用 -FreshInstall，跳过默认值断言"
                 }
 
-                # ---- 远程源自动同步 ----
-                if ($prefsText -match 'name="remote_auto_sync_enabled"\s+value="false"') {
-                    Add-Skip "远程源自动同步" "用户已关闭自动同步"
-                } else {
-                    $statusMatch = [regex]::Match($prefsText, 'name="remote_last_sync_status">([^<]*)<')
-                    # 冷启动/清数据后同步是异步的，最多等 30s 让结果落盘。
-                    $syncDeadline = (Get-Date).AddSeconds(30)
-                    while (-not $statusMatch.Success -and $hasNetwork -and (Get-Date) -lt $syncDeadline) {
-                        Start-Sleep -Seconds 2
-                        $prefsText = Read-Prefs
-                        $statusMatch = [regex]::Match($prefsText, 'name="remote_last_sync_status">([^<]*)<')
-                    }
-                    if ($statusMatch.Success -and $statusMatch.Groups[1].Value.Trim()) {
-                        $status = $statusMatch.Groups[1].Value.Trim()
-                        if ($status -match '^成功') { Add-Pass ("远程源自动同步：" + $status) }
-                        elseif ($status -match '^失败') { Add-Fail "远程源自动同步" $status; }
-                        else { Add-Pass ("远程源自动同步（有结果）：" + $status) }
-                    } elseif (-not $hasNetwork) {
-                        Add-Skip "远程源自动同步" "无外网，未产生同步结果"
+                # ---- 全新安装零源 ----
+                if ($FreshInstall) {
+                    $sourceCount = Query-Db "select count(*) from source;"
+                    if ($sourceCount -match '^\d+$') {
+                        Assert-True ([int]$sourceCount -eq 0) "全新安装不预置任何源" ("source 表数量: " + $sourceCount)
                     } else {
-                        Add-Fail "远程源自动同步" "启动后没有 remote_last_sync_status（自动同步未运行）"
+                        Add-Skip "零源检查" "无法读取数据库（run-as 不可用或数据库未创建）"
                     }
-                }
-
-                # ---- 源数量 ----
-                $sourceCount = Query-Db "select count(*) from source;"
-                if ($sourceCount -match '^\d+$') {
-                    $n = [int]$sourceCount
-                    Assert-True ($n -ge 10) ("内置源已播种（当前 " + $n + " 个源）") ("源数量异常: " + $sourceCount)
                 } else {
-                    Add-Skip "源数量检查" "无法读取数据库（run-as 不可用或数据库未创建）"
+                    Add-Skip "零源检查" "未使用 -FreshInstall；保留用户已有源与阅读数据"
                 }
 
                 # ---- 历史 / 音量键 / 进度 ----

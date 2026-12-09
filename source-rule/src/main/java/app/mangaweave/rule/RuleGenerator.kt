@@ -34,27 +34,6 @@ object RuleGenerator {
         val domain = domainOf(indexUrl)
         val notes = mutableListOf<String>()
 
-        val presetJson = SitePresets.match(domain)
-        if (presetJson != null) {
-            val parsed = RuleParser.parse(presetJson).resolve(0)
-            val site = parsed.copy(
-                domain = domain,
-                indexUrl = "$origin/",
-                latestUrl = "$origin/",
-                searchUrl = "$origin/s/?q={keyword:}",
-            )
-            val selector = site.indexRule?.item?.selector.orEmpty()
-            val count = runCatching { doc.select(selector).size }.getOrDefault(0)
-            notes.add("命中内置站点预设「${site.name}」，使用站点专用接口规则")
-            return Generated(
-                ruleJson = RuleParser.siteToJson(site),
-                site = site,
-                itemSelector = selector,
-                itemCount = count,
-                notes = notes,
-            )
-        }
-
         val chosen = ITEM_CANDIDATES
             .map { it to doc.select(it) }
             .firstOrNull { (_, elements) -> elements.size >= 3 && elements.any { it.select("img").isNotEmpty() || it.select("a[href]").isNotEmpty() } }

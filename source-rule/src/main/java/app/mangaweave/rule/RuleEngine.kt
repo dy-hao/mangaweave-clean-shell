@@ -27,6 +27,8 @@ class RuleEngine(
     private val renderer: WebRenderer? = null,
     private val cookie: String? = null,
     private val pageStore: GalleryPageStore? = null,
+    /** 人工验证后从系统 WebView 取得的真实 UA 等会话请求头，优先级高于规则 UA。 */
+    private val sessionHeaders: Map<String, String> = emptyMap(),
 ) {
     private val gson = Gson()
 
@@ -67,7 +69,7 @@ class RuleEngine(
     }
 
     /**
-     * 部分站点（如 18manga）的搜索结果页要求同一次会话内从搜索页带出 code/hash。
+     * 部分站点的搜索结果页要求同一次会话内从搜索页带出 code/hash。
      * 先抓 prepare 页提取令牌，再注入 searchUrl 的 `{code}` / `{hash}`。
      */
     private suspend fun loadSearchPrepareVars(
@@ -303,7 +305,12 @@ class RuleEngine(
             .replace("{mid}", mid)
             .replace("{cid}", cid)
             .replace("{origin}", RuleGenerator.originOf(url))
-        val loaded = load(config, apiUrl, "PageApi", page = page, baseUrl = url)
+        val loaded = try {
+            load(config, apiUrl, "PageApi", page = page, baseUrl = url)
+        } catch (t: Throwable) {
+            if (RequestGuard.isStaleAddressError(t)) throw StaleChapterException(url = url, cause = t)
+            throw t
+        }
         val root = runCatching { gson.fromJson(loaded.body, JsonElement::class.java) }.getOrNull()
             ?: throw RuleException("gallery", null, "图片接口返回不是合法 JSON")
         val node = ImagePayloadDecoder.readJsonPath(root, api.pageItems ?: "$.data.info.images.images")
@@ -357,6 +364,8 @@ class RuleEngine(
         /** 页面加载期间的实时阅读位置；用于快速连翻时抢占/取消队列中远处的页。 */
         focusProvider: (() -> Int)? = null,
         onProgress: ((List<String>, Int?) -> Unit)? = null,
+        /** 凭证/章节地址失效后的恢复请求：跳过旧页地址缓存，强制重新请求并解析。 */
+        forceRefresh: Boolean = false,
     ): GalleryPage {
         if (url.isBlank()) throw RuleException("gallery", null, "章节地址为空")
         val config = parsed.resolve(pageIndex)
@@ -386,7 +395,7 @@ class RuleEngine(
 
         // 第 1 页命中增量缓存：直接出首屏，并带着已知总页数进入并发抓取
         val store = pageStore
-        if (store != null && template != null) {
+        if (store != null && template != null && !forceRefresh) {
             val first = runCatching { store.load(url, 1) }.getOrNull()
             if (first != null && first.images.isNotEmpty() && (first.totalPages ?: 0) > 1) {
                 first.images.forEach { if (seenImages.add(it)) images.add(it) }
@@ -398,7 +407,7 @@ class RuleEngine(
                 return galleryPagesParallel(
                     config, rule, url, total!!, page, idCode, cidCode,
                     images, seenImages, onProgress, callbackContext, focusPage, focusProvider, pageStore,
-                    pageResults, stats,
+                    pageResults, stats, forceRefresh,
                 )
             }
         }
@@ -424,7 +433,12 @@ class RuleEngine(
                     idCode = idCode, cidCode = cidCode, baseUrl = currentUrl,
                 )
             } catch (t: Throwable) {
-                if (pageNo == 1) throw t
+                if (pageNo == 1) {
+                    if (RequestGuard.isStaleAddressError(t)) {
+                        throw StaleChapterException(url = currentUrl, cause = t)
+                    }
+                    throw t
+                }
                 val message = t.message.orEmpty()
                 // 末页之后通常 404/410，这是正常的「没有更多」
                 val notFound = message.contains("HTTP 404") || message.contains("HTTP 410")
@@ -462,7 +476,7 @@ class RuleEngine(
                 }
             }
             // 图集类站点：一页里只放首图，站点另有「图片总数」。按首图地址规律直接展开整组，
-            // 常见于 18manga 这类把 1.webp…N.webp 摆在同目录、却不给全部链接的站点。
+            // 常见于把 1.webp…N.webp 摆在同目录、却不给全部链接的站点。
             val sequence = rule.imageSequence
             if (pageNo == 1 && sequence != null && pageImages.isNotEmpty()) {
                 val seqTotal = sequence.totalCount
@@ -552,7 +566,7 @@ class RuleEngine(
                 return galleryPagesParallel(
                     config, rule, url, total, page, idCode, cidCode,
                     images, seenImages, onProgress, callbackContext, focusPage, focusProvider, pageStore,
-                    pageResults, stats,
+                    pageResults, stats, forceRefresh,
                 )
             }
 
@@ -621,6 +635,7 @@ class RuleEngine(
         store: GalleryPageStore?,
         pageResults: MutableMap<Int, List<String>>,
         stats: FetchStats,
+        forceRefresh: Boolean = false,
     ): GalleryPage = coroutineScope {
         val results = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
         val failures = java.util.concurrent.ConcurrentHashMap<Int, String>()
@@ -668,7 +683,7 @@ class RuleEngine(
             focusProvider = focusProvider,
         )
         for (pageNo in galleryOrder(total, focusPage)) {
-            val cached = store?.let { runCatching { it.load(chapterUrl, pageNo) }.getOrNull() }
+            val cached = if (forceRefresh) null else store?.let { runCatching { it.load(chapterUrl, pageNo) }.getOrNull() }
             if (cached != null && cached.images.isNotEmpty()) {
                 results[pageNo] = cached.images
                 pageResults[pageNo] = cached.images
@@ -796,6 +811,10 @@ class RuleEngine(
         cidCode: String,
     ): List<String> {
         val images = mutableListOf<String>()
+        rule.scriptImages?.variable?.trim()?.takeIf { it.isNotEmpty() }?.let { variable ->
+            val html = ctx.document?.outerHtml().orEmpty()
+            images.addAll(extractScriptImageUrls(html, variable, base))
+        }
         if (rule.item != null && rule.image != null) {
             for (node in SelectorEngine.extractAll(rule.item, ctx)) {
                 var imageCtx = itemContext(ctx, node)
@@ -823,6 +842,30 @@ class RuleEngine(
             if (image.isNotBlank()) images.add(image)
         }
         return images
+    }
+
+    /**
+     * 提取 `var chapterImages = ["https:\/\/...jpg", ...]` 这类 JS 字符串数组。
+     * 只接受 http(s)、协议相对、/ 或相对图片路径，避免把脚本里的普通文本当图片。
+     */
+    private fun extractScriptImageUrls(html: String, variable: String, base: String): List<String> {
+        val pattern = Regex(
+            "(?s)(?:var|let|const)?\\s*${Regex.escape(variable)}\\s*=\\s*\\[(.*?)]",
+            RegexOption.IGNORE_CASE,
+        )
+        val body = pattern.find(html)?.groupValues?.getOrNull(1) ?: return emptyList()
+        val out = mutableListOf<String>()
+        Regex("\"((?:\\\\.|[^\"\\\\])*)\"|'((?:\\\\.|[^'\\\\])*)'").findAll(body).forEach { match ->
+            val raw = (match.groupValues[1].ifEmpty { match.groupValues[2] })
+                .replace("\\/", "/")
+                .replace("\\u002F", "/", ignoreCase = true)
+                .replace("\\u003A", ":", ignoreCase = true)
+                .replace("\\\\", "\\")
+            if (raw.isBlank() || raw.startsWith("data:")) return@forEach
+            val normalized = normalizeImageUrl(raw, base)
+            if (normalized.isNotBlank()) out.add(normalized)
+        }
+        return out
     }
 
     /** 计算章内下一页地址；模板优先于「下一页」链接。 */
@@ -969,7 +1012,7 @@ class RuleEngine(
 
         // 静态 HTML 解析为空、且不是规则明确要求渲染的页面：用内置浏览器再跑一次。
         // 覆盖「首屏由 JS 注入 / 挑战页刚刚通过」的站点，避免用户必须手写 jsNeededIndex。
-        // 已渲染但仍为空时只在首页重试：SPA（Kemono）冷启动时入口 JS 可能还没下载完，
+        // 已渲染但仍为空时只在首页重试：部分单页应用冷启动时入口 JS 可能还没下载完，
         // WebView 已到截止时间却只拿到空壳 DOM；第二次渲染命中缓存即可拿到条目。
         val retryEmptyRender = items.isEmpty() && renderer != null && (!loaded.rendered || page <= 1)
         if (retryEmptyRender) {
@@ -1131,11 +1174,17 @@ class RuleEngine(
         val headers = LinkedHashMap<String, String>()
         site.headers?.forEach { (k, v) -> headers[k] = v }
         ruleHeaders?.forEach { (k, v) -> headers[k] = v }
-        // 规则里写死的 Cookie（如 bilimanga 的 night=0）是站点识别客户端的一部分，
+        // 规则里写死的 Cookie 是部分站点识别客户端的一部分，
         // 不能被 CookieJar 里的会话 Cookie 整段覆盖，否则站点会退回「只给 JS 空壳页」。
-        cookie?.takeIf { it.isNotBlank() }?.let { extra ->
-            val declared = headers["cookie"]?.trim().orEmpty()
-            headers["cookie"] = if (declared.isEmpty()) extra else "$declared; $extra"
+        val declaredCookie = headers.entries.firstOrNull { it.key.equals("cookie", true) }?.value
+        headers.keys.removeAll { it.equals("cookie", true) }
+        RequestGuard.mergeCookieHeaders(declaredCookie, cookie)?.let { headers["cookie"] = it }
+        // 人工验证得到的 UA 必须与通过挑战的浏览器一致；规则 UA 与它冲突时以会话为准。
+        sessionHeaders.forEach { (key, value) ->
+            if (value.isNotBlank()) {
+                headers.keys.removeAll { it.equals(key, true) }
+                headers[key] = value
+            }
         }
         return headers
     }
@@ -1143,7 +1192,7 @@ class RuleEngine(
     /**
      * 按页面类型取该规则自己的 headers（覆盖站点级）。
      *
-     * 有站点对 PC 版和阅读页要求不同 UA（如腾讯动漫：列表必须桌面 UA 才是 HTML，
+     * 有站点对 PC 版和阅读页要求不同 UA（例如列表必须桌面 UA 才返回 HTML，
      * 阅读页图片只有手机 UA 才注入 DOM）。规则级 headers 之前被忽略，这里补上。
      */
     /**
@@ -1220,6 +1269,12 @@ class RuleEngine(
                 scrollToEnd = "scroll$tag" in flags,
                 waitSelector = waitSelectorFor(site, tag),
             ) ?: throw RuleException("fetch", null, "WebView 渲染失败（页面空白）：${resolved.url}")
+            if (looksLikeVerificationPage(rendered)) {
+                throw VerificationRequiredException(
+                    "站点要求人工验证，请在源设置中完成验证后重试",
+                    url = rendered.finalUrl.ifBlank { resolved.url },
+                )
+            }
             return rendered
         }
 
@@ -1273,15 +1328,17 @@ class RuleEngine(
 
             if (response.status < 400) {
                 // 200 也可能是 Cloudflare/JS 挑战页：交给 WebView 真正跑一遍脚本再取 DOM。
-                if (challengeMarker(response.body) != null) {
+                val cfChallenge = RequestGuard.isVerificationChallenge(response.status, response.headers)
+                if (cfChallenge || challengeMarker(response.body) != null) {
                     val rendered = renderPage(attempt, tag, headers, "scroll$tag" in flags, waitSelector)
-                    if (rendered != null && challengeMarker(rendered.body) == null) return rendered
+                    if (rendered != null && !looksLikeVerificationPage(rendered)) return rendered
+                    if (cfChallenge) throw verificationRequired(response)
                 }
                 return response
             }
             val error = RuleException("fetch", null, "HTTP ${response.status}：${response.finalUrl}")
             lastError = error
-            // 92mh 这类站点首访返回一个只做 window.location 跳转的 403 + Set-Cookie，
+            // 部分站点首访返回一个只做 window.location 跳转的 403 + Set-Cookie，
             // 带着刚拿到的 Cookie 原地址重试一次就能拿到正文，比整页渲染快得多。
             if (response.status == 403 && !cookieRetried && isCookieRedirect(response)) {
                 cookieRetried = true
@@ -1296,7 +1353,7 @@ class RuleEngine(
                 }
             }
             // 502/503/504 多为站点瞬时抖动：先原样重试一次，比直接开 WebView 快得多。
-            // 92mh 的详情页就会间歇性返回 16B 的 502。
+            // 部分详情页会间歇性返回极短的 502 响应。
             if (response.status in setOf(500, 502, 503, 504) && !serverRetried &&
                 fetchRequest.method == "GET"
             ) {
@@ -1309,12 +1366,27 @@ class RuleEngine(
             val transient = response.status == 403 || response.status == 429 || response.status >= 500
             if (transient) {
                 val rendered = renderPage(attempt, tag, headers, "scroll$tag" in flags, waitSelector)
-                if (rendered != null) return rendered
+                if (rendered != null && !looksLikeVerificationPage(rendered)) return rendered
+            }
+            if (RequestGuard.isVerificationChallenge(response.status, response.headers) &&
+                index == attempts.lastIndex
+            ) {
+                throw verificationRequired(response)
             }
             if (!transient || index == attempts.lastIndex) throw error
         }
         throw (lastError ?: RuleException("fetch", null, "请求失败：$url"))
     }
+
+    private fun looksLikeVerificationPage(response: FetchResponse): Boolean =
+        RequestGuard.isVerificationChallenge(response.status, response.headers) ||
+            challengeMarker(response.body) != null
+
+    private fun verificationRequired(response: FetchResponse): VerificationRequiredException =
+        VerificationRequiredException(
+            "站点要求人工验证（HTTP ${response.status}），请在源设置中完成验证后重试",
+            url = response.finalUrl,
+        )
 
     /** 用 WebView 整页渲染一个地址；渲染失败返回 null，由调用方决定回退或报错。 */
     private suspend fun renderPage(
@@ -1341,6 +1413,8 @@ class RuleEngine(
             )
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
+        } catch (v: VerificationRequiredException) {
+            throw v
         } catch (t: Throwable) {
             println("[render] fallback failed url=$url err=${t.message}")
             null

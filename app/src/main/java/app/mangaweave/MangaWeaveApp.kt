@@ -4,14 +4,12 @@ import android.app.Application
 import android.app.UiModeManager
 import android.content.Context
 import android.os.Build
-import app.mangaweave.data.PreferencesRepository
 import app.mangaweave.data.ThemeMode
+import app.mangaweave.notify.UpdateNotifyScheduler
 import app.mangaweave.util.Perf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -48,23 +46,16 @@ class MangaWeaveApp : Application() {
         container = AppContainer(this)
         // 先修正系统级夜间模式，后续启动窗口与首帧资源都按同一模式解析。
         syncApplicationNightMode(this, container.preferences.themeMode.value)
+        // 前台判断与通知渠道只需要轻量注册，放在主线程完成；真正的调度对齐在 IO 线程。
+        AppForeground.register(this)
+        container.updateNotifier.ensureChannel()
         Perf.mark("app.container.ready")
         // 所有启动期 IO 都放到 IO 线程，主线程只负责把首帧画出来。
         appScope.launch {
-            // 内置源补齐最先执行：它会打开数据库、读取并解析内置规则并计算指纹。
-            // 之后再跑依赖源表完整性的任务，避免 feed 同步与内置源按 key/域名匹配时产生重复行。
-            Perf.mark("startup.seed.start")
-            runCatching { container.builtinSeeder.seed() }
-            Perf.mark("startup.seed.done")
-            // 校正旧版本遗留的「1 页」章节：只查 page_count=1 的记录，后台执行不阻塞启动
+            // 通知开关与周期可能在上次进程被升级/清理时没有落地，这里对齐一次 WorkManager 状态。
+            runCatching { UpdateNotifyScheduler.reconcile(this@MangaWeaveApp, container.preferences) }
+            // 校正旧版本遗留的「1 页」章节：只查 page_count=1 的记录，后台执行不阻塞启动。
             launch { container.pageCountAudit.runIfNeeded() }
-            // 远程源自动同步：启动先检查一次（距上次超过 6 小时才会真正请求），
-            // 之后进程存活期间每 6 小时再检查；开关与状态在设置页「远程源同步」里可见。
-            launch { container.feedSync.syncIfDue() }
-            while (isActive) {
-                delay(PreferencesRepository.AUTO_SYNC_INTERVAL_MS)
-                container.feedSync.syncIfDue()
-            }
         }
     }
 }

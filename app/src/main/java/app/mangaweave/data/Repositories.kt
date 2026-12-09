@@ -2,6 +2,7 @@ package app.mangaweave.data
 
 import android.content.ContentValues
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -65,8 +66,7 @@ class SourceRepository(private val db: MangaDb) {
             put("last_used_at", lastUsedAt)
             put("last_ok_at", lastOkAt)
         }
-        // 先 UPDATE 再 INSERT：不用 REPLACE，避免把 builtin_key / origin / builtin_version /
-        // builtin_hash 这些不在本次写入里的列重置成默认值（内置源会被误判成用户自建）。
+        // 先 UPDATE 再 INSERT：不用 REPLACE，避免把验证状态等未包含在本次写入里的列重置为默认值。
         val updated = db.writableDatabase.update("source", values, "id=?", arrayOf(source.id))
         if (updated == 0) {
             values.put("id", source.id)
@@ -77,150 +77,18 @@ class SourceRepository(private val db: MangaDb) {
     }
 
     /**
-     * 内置源：仅更新规则与版本指纹，保留用户的启用状态、健康记录、名称与创建时间。
-     * 同时回填 builtin_key：旧安装留下的行（origin=user）在按内容升级时一并认领为内置源。
-     */
-    fun applyBuiltinRule(id: String, key: String, ruleJson: String, version: Int, hash: String) {
-        db.writableDatabase.execSQL(
-            "UPDATE source SET rule_json=?, builtin_key=?, origin='builtin', " +
-                "builtin_version=?, builtin_hash=? WHERE id=?",
-            arrayOf(ruleJson, key, version, hash, id),
-        )
-        invalidate()
-    }
-
-    /** 把既有行认领为内置源（升级安装时回填标识，不重写规则）。 */
-    fun adoptBuiltin(id: String, key: String, version: Int, hash: String, name: String? = null) {
-        db.writableDatabase.execSQL(
-            "UPDATE source SET builtin_key=?, origin='builtin', builtin_version=?, builtin_hash=?, " +
-                "name=COALESCE(?, name) WHERE id=?",
-            arrayOf(key, version, hash, name, id),
-        )
-        invalidate()
-    }
-
-    /** 新增远程 feed 源；id 由调用方按 `feed:<key>` 生成，重复插入会被忽略。 */
-    fun insertFeedSource(
-        id: String,
-        name: String,
-        domain: String,
-        ruleJson: String,
-        key: String,
-        version: Long,
-        hash: String,
-        enabled: Boolean,
-    ) {
-        val values = ContentValues().apply {
-            put("id", id)
-            put("name", name)
-            put("domain", domain)
-            put("rule_json", ruleJson)
-            put("enabled", if (enabled) 1 else 0)
-            put("health", "unknown")
-            put("last_check_at", 0)
-            put("last_error", "")
-            put("last_used_at", 0)
-            put("last_ok_at", 0)
-            put("created_at", System.currentTimeMillis())
-            put("origin", "feed")
-            put("feed_key", key)
-            put("feed_version", version)
-            put("feed_hash", hash)
-        }
-        db.writableDatabase.insertWithOnConflict(
-            "source", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE,
-        )
-        invalidate()
-    }
-
-    /**
-     * 应用远程 feed 规则：更新规则、名称与域名，保留用户的启用状态和健康记录。
-     * 内置源被 feed 覆盖时保留 builtin_key（仍能在源列表里被识别），但不改内置版本，
-     * 由 feed_hash 单独记录「上次被 feed 写入的内容」，用来判断用户是否手动改过。
-     */
-    fun applyFeedRule(
-        id: String,
-        key: String,
-        version: Long,
-        hash: String,
-        name: String,
-        domain: String,
-        ruleJson: String,
-    ) {
-        db.writableDatabase.execSQL(
-            "UPDATE source SET rule_json=?, name=?, domain=?, feed_key=?, feed_version=?, feed_hash=? WHERE id=?",
-            arrayOf(ruleJson, name, domain, key, version, hash, id),
-        )
-        invalidate()
-    }
-
-    /** 内容已一致时只补齐 feed 标识与版本，不重写规则。 */
-    fun adoptFeed(
-        id: String,
-        key: String,
-        version: Long,
-        hash: String,
-        name: String,
-        domain: String,
-    ) {
-        db.writableDatabase.execSQL(
-            "UPDATE source SET name=?, domain=?, feed_key=?, feed_version=?, feed_hash=? WHERE id=?",
-            arrayOf(name, domain, key, version, hash, id),
-        )
-        invalidate()
-    }
-
-    /** 用户选择「保持当前规则」：只把已读版本推进到最新，避免每次启动重复提示。 */
-    fun markBuiltinVersion(id: String, version: Int) {
-        db.writableDatabase.execSQL("UPDATE source SET builtin_version=? WHERE id=?", arrayOf(version, id))
-        invalidate()
-    }
-
-    fun insertBuiltin(
-        id: String,
-        name: String,
-        domain: String,
-        ruleJson: String,
-        key: String,
-        version: Int,
-        hash: String,
-    ) {
-        val values = ContentValues().apply {
-            put("id", id)
-            put("name", name)
-            put("domain", domain)
-            put("rule_json", ruleJson)
-            put("enabled", 1)
-            put("health", "unknown")
-            put("last_check_at", 0)
-            put("last_error", "")
-            put("last_used_at", 0)
-            put("last_ok_at", 0)
-            put("created_at", System.currentTimeMillis())
-            put("builtin_key", key)
-            put("origin", "builtin")
-            put("builtin_version", version)
-            put("builtin_hash", hash)
-        }
-        db.writableDatabase.insertWithOnConflict(
-            "source", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE,
-        )
-        invalidate()
-    }
-
-    /**
      * 导入去重：同一份源不产生第二条。
      * 判定顺序：规范化域名（非空）→ 规则内容完全一致 → 名称一致且其中一方没有域名。
      * 命中返回既有行，调用方应复用它 id 做更新。
      */
     fun findSameForImport(domain: String, name: String, ruleJson: String): SourceInfo? {
         val all = list()
-        val targetDomain = BuiltinSources.normalizeDomain(domain)
+        val targetDomain = normalizeDomain(domain)
         if (targetDomain.isNotEmpty()) {
-            all.firstOrNull { BuiltinSources.normalizeDomain(it.domain) == targetDomain }?.let { return it }
+            all.firstOrNull { normalizeDomain(it.domain) == targetDomain }?.let { return it }
         }
-        val targetRule = BuiltinSources.canonicalJson(ruleJson)
-        all.firstOrNull { BuiltinSources.canonicalJson(it.ruleJson) == targetRule }?.let { return it }
+        val targetRule = canonicalJson(ruleJson)
+        all.firstOrNull { canonicalJson(it.ruleJson) == targetRule }?.let { return it }
         val cleanName = name.trim()
         if (cleanName.isNotEmpty()) {
             all.firstOrNull {
@@ -229,6 +97,32 @@ class SourceRepository(private val db: MangaDb) {
             }?.let { return it }
         }
         return null
+    }
+
+    /** 保存人工验证成功的完整会话；Cookie 与 UA 必须成对更新。 */
+    fun setVerification(id: String, cookie: String, userAgent: String, at: Long = System.currentTimeMillis()) {
+        db.writableDatabase.execSQL(
+            "UPDATE source SET verify_state='verified', verify_at=?, verify_cookie=?, verify_ua=? WHERE id=?",
+            arrayOf(at, cookie, userAgent, id),
+        )
+        invalidate()
+    }
+
+    /** 403 / cf-mitigated 后标记失效，但保留旧材料便于排查；下次成功验证会整体覆盖。 */
+    fun markVerificationExpired(id: String) {
+        db.writableDatabase.execSQL(
+            "UPDATE source SET verify_state='expired' WHERE id=? AND verify_state='verified'",
+            arrayOf(id),
+        )
+        invalidate()
+    }
+
+    fun clearVerification(id: String) {
+        db.writableDatabase.execSQL(
+            "UPDATE source SET verify_state='none', verify_at=0, verify_cookie='', verify_ua='' WHERE id=?",
+            arrayOf(id),
+        )
+        invalidate()
     }
 
     fun setEnabled(id: String, enabled: Boolean) {
@@ -351,14 +245,29 @@ class SourceRepository(private val db: MangaDb) {
         lastUsedAt = c.long("last_used_at"),
         lastOkAt = c.long("last_ok_at"),
         createdAt = c.long("created_at"),
-        builtinKey = c.strOr("builtin_key"),
-        origin = c.strOr("origin", "user"),
-        builtinVersion = c.int("builtin_version"),
-        builtinHash = c.strOr("builtin_hash"),
-        feedKey = c.strOr("feed_key"),
-        feedVersion = c.long("feed_version"),
-        feedHash = c.strOr("feed_hash"),
+        verifyState = c.strOr("verify_state", "none"),
+        verifyAt = c.longOr("verify_at"),
+        verifyUa = c.strOr("verify_ua"),
+        verifyCookie = c.strOr("verify_cookie"),
     )
+
+    companion object {
+        private val gson = Gson()
+
+        /** 去掉空白与格式差异后的规则文本，用于导入去重。 */
+        fun canonicalJson(raw: String): String = runCatching {
+            gson.toJson(JsonParser.parseString(raw))
+        }.getOrDefault(raw.trim())
+
+        fun normalizeDomain(raw: String): String {
+            var value = raw.trim().lowercase()
+            value = value.substringAfter("://", value)
+            value = value.substringBefore('/')
+            value = value.substringBefore(':')
+            if (value.startsWith("www.")) value = value.removePrefix("www.")
+            return value.trim()
+        }
+    }
 }
 
 class ProgressRepository(
